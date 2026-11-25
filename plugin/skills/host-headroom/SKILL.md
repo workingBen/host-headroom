@@ -21,7 +21,7 @@ Lead with the verdict, then the one or two findings that drive it. State every f
 
 ## Optional: Chrome guard (opt-in)
 
-`host-headroom guard chrome` can stop a Bash command that would pile up browser copies while the machine is short on memory. It is off by default. To turn it on, the user adds this to the `PreToolUse` hooks in their Claude Code settings:
+`host-headroom guard chrome` refuses any Bash command that launches Chrome on macOS without `--disable-features=MacAppCodeSignClone`, whatever the machine's memory, because each killed or crashed run otherwise leaves a 1 GB+ copy of Chrome behind. It is off by default. To turn it on, the user adds this to the `PreToolUse` hooks in their Claude Code settings:
 
 ```json
 {"matcher": "Bash", "hooks": [{"type": "command", "command": "host-headroom guard chrome"}]}

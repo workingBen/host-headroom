@@ -5,19 +5,26 @@ file (standard library only) that answers in one line, then shows what the runni
 agents cost and what is left behind.
 
 ```
-host-headroom 1.0 · MacBook, 8 GB · Nov 24, 8:31 PM
+host-headroom 1.0 · Mac, 8 GB · Nov 24, 8:31 PM
 
 ROOM IF YOU FREE 1.4 GB
-  1 more agent fits after: delete the leftover Chrome copy (1.4 GB)
+  1 more agent fits after: delete the leftover Chrome copies (1.4 GB)
 
-Running now        memory   where                  age     state
-  claude           1.1 GB   wt-feature-x           3 h     active
-    └ bin/ci       2.3 GB                          21 min
-  claude           0.6 GB   myapp                  5 h     idle
+Running now         memory   where                  age     state
+  claude            1.1 GB   wt-feature-x           3 h     active
+    └ bin/ci        2.3 GB                          21 min
+  claude            0.6 GB   myapp                  5 h     idle
 
 Problems
-  ✗ Chrome leftover copies  1.4 GB   Quit Chrome, then: rm -rf …/code_sign_clone
-  ! Worktrees               3 stale  wt-old-1, wt-old-2, …  (merged, clean, idle 9+ days)
+  ✗ Chrome leftover copies   1.4 GB
+      Chrome left 1 copy of itself
+      Quit Chrome, then delete the copies. To stop new ones, start Chrome with --disable-features=MacAppCodeSignClone.
+      $ rm -rf "/private/var/folders/xy/abc123/X/com.google.Chrome.code_sign_clone"
+  ! Old worktrees            2 stale · wt-old-1, wt-old-2
+      safe to remove: wt-old-1 (merged, clean, idle 7+ days), wt-old-2 (merged, clean, idle 7+ days)
+      Remove worktrees whose branch is merged and that have no changes.
+      $ git -C /Users/alex/code/myapp worktree remove /Users/alex/code/wt-old-1
+      $ git -C /Users/alex/code/myapp worktree remove /Users/alex/code/wt-old-2
 ```
 
 The verdict is one of: room for another (with roughly how many), room if you free
@@ -38,8 +45,18 @@ and inside Linux containers (where it reads the container's own limits).
 pipx install git+https://github.com/workingBen/host-headroom
 ```
 
-Or copy `host_headroom.py` somewhere on your PATH: it is a single file with no
-dependencies (Python 3.9 or newer).
+That works once the repository is public. Until then, clone it and run
+`pipx install .` from the clone.
+
+Or install the single file by hand (no dependencies, Python 3.9 or newer):
+
+```
+mkdir -p ~/.local/bin
+cp host_headroom.py ~/.local/bin/host-headroom
+chmod +x ~/.local/bin/host-headroom
+```
+
+Make sure `~/.local/bin` is on your PATH.
 
 ```
 host-headroom              # the verdict and problems, as text
@@ -47,6 +64,23 @@ host-headroom --json       # everything, for scripts
 host-headroom --html OUT   # a dashboard page
 host-headroom --brief      # Claude Code SessionStart JSON; silent unless red
 host-headroom worktree PATH  # exit 1 if a process is running in that worktree
+host-headroom guard chrome   # Claude Code PreToolUse hook (see below)
+```
+
+## Chrome guard
+
+On macOS, Chrome copies its whole app (1 GB or more) into a temporary folder each
+time it starts, and removes the copy only on a clean quit. Browser scripts that get
+killed or crash leave one behind every time. `host-headroom guard chrome` is an
+opt-in Claude Code `PreToolUse` hook that refuses a Bash command which launches
+Chrome (directly, or through a Playwright or Puppeteer script it runs) without
+`--disable-features=MacAppCodeSignClone`. A script whose local helper
+(`require('./launch.cjs')` and the like) passes the flag is allowed. It does
+nothing on Linux. To turn it on, add this to the `PreToolUse` hooks in your Claude
+Code settings:
+
+```json
+{"matcher": "Bash", "hooks": [{"type": "command", "command": "host-headroom guard chrome"}]}
 ```
 
 ## Worktrunk add-on
@@ -71,10 +105,22 @@ unless something is red.
 ## Config
 
 Optional. `~/.config/host-headroom/config.toml` (or `$HOST_HEADROOM_CONFIG`). Every
-value has a default that works with no file. For example, to watch a folder:
+value has a default that works with no file.
+
+`roots` are the folders scanned for worktrees and big logs: each root and every
+folder one level down is checked for a git repository. Without a config, the roots
+are whichever of `~/code`, `~/src`, `~/projects` and `~/Developer` exist; with no
+roots at all, worktrees and logs report "couldn't check" rather than all clear.
+
+`disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
+`servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
+`leftovers`, `agent_files`, and `watch:<label>` for a watched folder.
+
+For example, to set the roots, turn off one check and watch a folder:
 
 ```toml
 roots = ["~/code"]
+disabled = ["test_dbs"]
 
 [[watch]]
 label = "Build cache"
