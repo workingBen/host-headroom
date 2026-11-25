@@ -1,0 +1,13 @@
+{
+  "name": "host-headroom",
+  "version": "1.0.0",
+  "description": "Is there room for another AI coding agent on this machine? Checks memory, disk, stuck test runs and leftovers, read-only, and tells you what to fix.",
+  "author": {
+    "name": "workingBen",
+    "url": "https://github.com/workingBen"
+  },
+  "homepage": "https://github.com/workingBen/host-headroom",
+  "repository": "https://github.com/workingBen/host-headroom",
+  "license": "MIT",
+  "keywords": ["resources", "memory", "disk", "worktrees", "claude-code"]
+}

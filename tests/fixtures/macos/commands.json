@@ -1,0 +1,7 @@
+{
+ "sysctl -n hw.memsize": "8589934592\n",
+ "sysctl -n hw.ncpu": "8\n",
+ "vm_stat": "Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                               50000.\nPages active:                            400000.\nPages inactive:                          120000.\nPages speculative:                         5000.\nPages throttled:                              0.\nPages wired down:                        300000.\nPages purgeable:                          10000.\n",
+ "sysctl vm.swapusage": "vm.swapusage: total = 3072.00M  used = 2048.00M  free = 1024.00M  (encrypted)\n",
+ "sysctl -n kern.memorystatus_vm_pressure_level": "2\n"
+}
