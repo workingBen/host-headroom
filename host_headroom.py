@@ -193,10 +193,19 @@ def _vm_stat_available(text):
             val = val.strip().rstrip(".")
             if val.isdigit():
                 pages[name.strip()] = int(val)
-    wanted = ("Pages free", "Pages inactive", "Pages purgeable", "Pages speculative")
     if not page or "Pages free" not in pages:
         return None
-    return sum(pages.get(k, 0) for k in wanted) * page
+    free, spec = pages["Pages free"], pages.get("Pages speculative", 0)
+    inactive = pages.get("Pages inactive", 0)
+    # Inactive pages can be file-backed (dropped at once) or anonymous (only
+    # compressed or swapped, which is what raises memory pressure). File-backed
+    # also holds the speculative pages, so inactive file pages are at most
+    # file-backed - speculative. Wild run mac8-20261125-4: inactive 2.0 GB but only
+    # 1.4 GB of it could be file-backed, and counting all of it said "room" for an
+    # agent that pushed pressure to warn. No File-backed line: count all inactive.
+    if "File-backed pages" in pages:
+        inactive = min(inactive, max(0, pages["File-backed pages"] - spec))
+    return (free + spec + pages.get("Pages purgeable", 0) + inactive) * page
 
 
 def _swap_macos(text):

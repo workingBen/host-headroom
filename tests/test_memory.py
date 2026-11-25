@@ -1,6 +1,8 @@
 import unittest
 
-from host_headroom import GB, Env, Memory, Probe, detect_env, read_memory
+import host_headroom as hh
+from host_headroom import (GB, Agent, Env, Memory, Probe, Proc, compute_verdict,
+                           detect_env, read_memory)
 from tests.fixture_probe import FixtureProbe
 from tests.test_env import NothingProbe
 
@@ -26,6 +28,86 @@ class DictProbe(Probe):
 
     def exists(self, path):
         return path in self.exist
+
+
+def mac_vm_stat(**pages):
+    names = [("free", "Pages free"), ("active", "Pages active"),
+             ("inactive", "Pages inactive"), ("speculative", "Pages speculative"),
+             ("wired", "Pages wired down"), ("purgeable", "Pages purgeable"),
+             ("file", "File-backed pages"), ("anon", "Anonymous pages"),
+             ("stored", "Pages stored in compressor"),
+             ("occupied", "Pages occupied by compressor")]
+    lines = ["Mach Virtual Memory Statistics: (page size of 4096 bytes)"]
+    lines += ["%s:%s%d." % (label, " " * (40 - len(label)), pages[key])
+              for key, label in names if key in pages]
+    return "\n".join(lines) + "\n"
+
+
+# vm_stat on Ben's 8 GB Mac just after wild run mac8-20261125-4, whose fit trial
+# said "room" and then hit memory pressure 2 holding one 0.66 GB idle footprint.
+RUN4_VM_STAT = mac_vm_stat(free=32688, active=536547, inactive=497055, speculative=36774,
+                           wired=493995, purgeable=7299, file=399639, anon=670737,
+                           stored=1463572, occupied=499866)
+RUN4_FOOTPRINT = 712335360          # fit.json footprint_idle
+
+
+class MacProbe(Probe):
+    platform = "darwin"
+
+    def __init__(self, vm_stat, swap="total = 2048.00M  used = 644.00M  free = 1404.00M",
+                 pressure="1"):
+        self.out = {"vm_stat": vm_stat, "sysctl vm.swapusage": "vm.swapusage: " + swap,
+                    "sysctl -n kern.memorystatus_vm_pressure_level": pressure}
+
+    def run(self, cmd, timeout=5):
+        return self.out.get(" ".join(cmd))
+
+
+def mac_env():
+    return Env("macos", "MacBook, 8 GB", 8 * GB, 8 * GB, 8)
+
+
+class MacAvailable(unittest.TestCase):
+    """Inactive pages are not all reclaimable: the anonymous ones can only be
+    compressed or swapped. Only free, speculative, purgeable and inactive pages up
+    to the file-backed count (less speculative, which file-backed already holds)
+    are counted."""
+
+    def test_run4_snapshot_counts_only_file_backed_inactive(self):
+        mem = read_memory(MacProbe(RUN4_VM_STAT), mac_env())
+        # free + speculative + purgeable + min(inactive, file-backed - speculative)
+        # = 32688 + 36774 + 7299 + min(497055, 362865) = 439626 pages
+        self.assertEqual(mem.available, 439626 * 4096)
+        self.assertEqual(mem.swap_used, 644 * MB)
+
+    def test_run4_snapshot_says_no_room_for_one_footprint(self):
+        mem = read_memory(MacProbe(RUN4_VM_STAT), mac_env())
+        a = Agent(Proc(10, 1, 600, RUN4_FOOTPRINT, 1.0, "claude", "/x"), "claude",
+                  [], [], [], [], RUN4_FOOTPRINT, False)
+        v = compute_verdict(mac_env(), mem, 200 * GB, [a], [], [],
+                            hh._build({"roots": []}), {})
+        self.assertEqual(v.idle_fit, 0)
+        self.assertNotEqual(v.kind, "room")
+        self.assertIn("not enough memory above the 15% safety floor", v.reasons)
+
+    def test_idle_mac_with_file_backed_inactive_still_has_room(self):
+        idle = mac_vm_stat(free=600000, active=400000, inactive=300000, speculative=20000,
+                           wired=400000, purgeable=5000, file=500000, anon=220000,
+                           stored=100000, occupied=40000)
+        mem = read_memory(MacProbe(idle), mac_env())
+        self.assertEqual(mem.available, (600000 + 20000 + 5000 + 300000) * 4096)
+        a = Agent(Proc(10, 1, 600, RUN4_FOOTPRINT, 1.0, "claude", "/x"), "claude",
+                  [], [], [], [], RUN4_FOOTPRINT, False)
+        v = compute_verdict(mac_env(), mem, 200 * GB, [a], [], [],
+                            hh._build({"roots": []}), {})
+        self.assertEqual(v.kind, "room")
+        self.assertGreaterEqual(v.idle_fit, 2)
+
+    def test_no_file_backed_line_keeps_the_old_sum(self):
+        # vm_stat without the File-backed line (the bundled fixture): count all
+        # inactive pages, as 1.0.3 did, rather than none.
+        old = mac_vm_stat(free=50000, inactive=120000, speculative=5000, purgeable=10000)
+        self.assertEqual(read_memory(MacProbe(old), mac_env()).available, 185000 * 4096)
 
 
 class MemoryTest(unittest.TestCase):
