@@ -4,8 +4,12 @@
 Read-only, standard library only. Sections: probe, env, readings, config,
 checks, verdict, outputs, guards, cli.
 """
+import argparse
 import dataclasses
+import datetime
 import glob
+import html
+import json
 import os
 import re
 import shlex
@@ -1225,9 +1229,11 @@ def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
     return out
 
 
-def check_worktrees(probe, cfg, procs):
+def check_worktrees(probe, cfg, procs, wts=None):
+    """wts: an already-made list_worktrees() result, so a full run lists once."""
     days = cfg.thresholds["worktree_stale_days"]
-    wts = list_worktrees(probe, cfg.roots, procs, days)
+    if wts is None:
+        wts = list_worktrees(probe, cfg.roots, procs, days)
     if wts is None:
         return _unknown("worktrees", "Old worktrees", "git worktree", "disk")
     if wts and not _cwds_known(procs, probe):
@@ -1531,9 +1537,514 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
                    estimated, line)
 
 
+# --------------------------------------------------------------- outputs
+VERSION = "1.0.0"
+CACHE_FRESH_SECS = 30 * 60
+
+
+def cache_path():
+    """$HOST_HEADROOM_CACHE, else $XDG_CACHE_HOME or ~/.cache, /host-headroom/last.json."""
+    if os.environ.get("HOST_HEADROOM_CACHE"):
+        return os.environ["HOST_HEADROOM_CACHE"]
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "host-headroom", "last.json")
+
+
+def read_cache(path):
+    """The last full run's cache, or {} when missing or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_cache(path, r, now=None):
+    """The only write a run makes. Failing to write is ignored."""
+    prev = read_cache(path).get("largest_test_run", 0)
+    data = {"verdict": {"line": r["verdict"]["line"], "kind": r["verdict"]["kind"]},
+            "largest_test_run": max(prev if isinstance(prev, int) else 0,
+                                    r.get("largest_test_run", 0)),
+            "written_at": time.time() if now is None else now}
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _disk_total(probe):
+    data = "/System/Volumes/Data"
+    path = data if probe.platform == "darwin" and probe.exists(data) else "/"
+    try:
+        s = os.statvfs(path)
+    except OSError:
+        return None
+    return s.f_blocks * s.f_frsize
+
+
+def _check_dict(c):
+    d = dataclasses.asdict(c)
+    d["frees_pids"] = {str(k): v for k, v in c.frees_pids.items()}
+    return d
+
+
+def _run_dict(t):
+    return {"root": dataclasses.asdict(t.root), "memory": t.memory, "secs": t.secs,
+            "pids": [p.pid for p in t.procs]}
+
+
+def _agent_dict(a):
+    child_servers = {p.pid for p in a.servers}
+    by_pid = {p.pid: p for p in a.children}
+    servers = [p for p in a.servers if p.ppid not in child_servers
+               or by_pid.get(p.ppid) is None]
+    return {"name": a.name, "proc": dataclasses.asdict(a.proc), "memory": a.memory,
+            "active": a.active, "children": [dataclasses.asdict(p) for p in a.children],
+            "test_runs": [_run_dict(t) for t in a.test_runs],
+            "servers": [dataclasses.asdict(p) for p in servers]}
+
+
+def _worktree_dict(w):
+    d = {"path": w.path, "branch": w.branch, "busy": [p.pid for p in w.busy],
+         "last_edit": w.last_edit, "merged": w.merged, "clean": w.clean,
+         "stale": bool(w.stale), "repo": w.repo}
+    if w.stale:
+        d["size"] = w.size
+    return d
+
+
+def _on(cfg, cid):
+    return cid not in cfg.disabled
+
+
+def _stamp(now):
+    return datetime.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
+
+
+def readings(probe, cfg, cache=None, now=None):
+    """Every check, the verdict, and what they read, as a JSON-ready dict."""
+    now = time.time() if now is None else now
+    cache = read_cache(cache_path()) if cache is None else cache
+    env = detect_env(probe)
+    mem = read_memory(probe, env)
+    procs = processes(probe)
+    agents = find_agents(procs, cfg.agent_patterns, cfg.test_patterns,
+                         cfg.server_patterns)
+    _fill_cwds(probe, [a.proc for a in agents])
+    days = cfg.thresholds["worktree_stale_days"]
+    wts = (list_worktrees(probe, cfg.roots, procs, days, now)
+           if _on(cfg, "worktrees") else [])
+    makers = [
+        ("memory", lambda: check_memory(mem, env)),
+        ("stuck_tests", lambda: check_stuck_tests(procs, cfg, probe)),
+        ("suites_at_once", lambda: check_suites_at_once(procs, env, cfg)),
+        ("servers", lambda: check_servers(probe, procs, cfg)),
+        ("orphans", lambda: check_orphans(procs, agents, cfg)),
+        ("disk", lambda: check_disk(probe, env, cfg)),
+        ("worktrees", lambda: check_worktrees(probe, cfg, procs, wts)),
+        ("logs", lambda: check_logs(cfg)),
+        ("test_dbs", lambda: check_test_dbs(probe, cfg)),
+        ("chrome_copies", lambda: check_chrome_copies(probe)),
+        ("leftovers", lambda: check_leftovers(probe)),
+        ("agent_files", check_agent_files),
+    ]
+    checks = [c for cid, make in makers if _on(cfg, cid) for c in [make()] if c]
+    checks += [c for c in check_watches(cfg) if _on(cfg, c.id)]
+    free = disk_free(probe, env)
+    v = compute_verdict(env, mem, free, agents, wts or [], checks, cfg, cache)
+    m, d = _freed(v.needs)
+    verdict = dataclasses.asdict(v)
+    verdict.update(needs=[c.id for c in v.needs], freed=m + d)
+    return {"version": VERSION, "checked_at": _stamp(now),
+            "env": dataclasses.asdict(env), "memory": dataclasses.asdict(mem),
+            "disk": {"free": free, "total": _disk_total(probe)},
+            "agents": [_agent_dict(a) for a in agents],
+            "worktrees": [_worktree_dict(w) for w in wts or []],
+            "largest_test_run": max([t.memory for t in test_runs(procs, cfg.test_patterns)],
+                                    default=0),
+            "checks": [_check_dict(c) for c in checks], "verdict": verdict}
+
+
+# -- text
+def _words(secs):
+    if secs < 60:
+        return "%d s" % secs
+    if secs < 3600:
+        return "%d min" % (secs // 60)
+    if secs < 2 * 86400:
+        return "%d h" % (secs // 3600)
+    return "%d days" % (secs // 86400)
+
+
+def _short(cmd, n=24):
+    parts = cmd.split()
+    while len(parts) > 1 and os.path.basename(parts[0]).rstrip("0123456789.") in (
+            "ruby", "node", "python", "sh", "bash", "zsh", "env", "-c"):
+        parts.pop(0)
+    if parts and parts[0].startswith("/"):
+        parts[0] = os.path.basename(parts[0])
+    s = " ".join(parts) or cmd
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+_FIX_PHRASE = {"chrome_copies": "delete the leftover Chrome copies",
+               "stuck_tests": "stop the stuck test run",
+               "suites_at_once": "run one test suite at a time",
+               "servers": "stop the old dev servers",
+               "orphans": "stop the orphaned processes",
+               "worktrees": "remove the stale worktrees", "logs": "empty the big logs",
+               "leftovers": "delete the render leftovers"}
+
+
+def _when(r):
+    try:
+        dt = datetime.datetime.fromisoformat(r["checked_at"])
+    except (KeyError, TypeError, ValueError):
+        return "?"
+    hour = dt.hour % 12 or 12
+    return "%s %d, %d:%s" % (dt.strftime("%b"), dt.day, hour, dt.strftime("%M %p"))
+
+
+def _verdict_lines(r):
+    v = r["verdict"]
+    if v["kind"] == "room":
+        head = "ROOM FOR %d" % v["idle_fit"]
+        detail = "%d idle %s, or %d that runs its tests" % (
+            v["idle_fit"], "session" if v["idle_fit"] == 1 else "sessions", v["tests_fit"])
+    elif v["kind"] == "room_if":
+        head = "ROOM IF YOU FREE %s GB" % _gb1(v["freed"])
+        by_id = {c["id"]: c for c in r["checks"]}
+        detail = "1 more agent fits after: " + "; ".join(
+            "%s (%s GB)" % (_FIX_PHRASE.get(cid, "clear " + by_id[cid]["name"]),
+                            _gb1(by_id[cid]["frees"])) for cid in v["needs"])
+    else:
+        head = "NO ROOM"
+        detail = "; ".join(v["reasons"]) or "no session fits"
+        detail = detail[:1].upper() + detail[1:]
+    out = [head, "  " + detail]
+    if v["estimated"]:
+        out.append("  (estimated: no agents running to measure)")
+    return out
+
+
+def _running_lines(r):
+    out = ["%-17s %8s   %-22s %-7s %s" % ("Running now", "memory", "where", "age", "state")]
+    if not r["agents"]:
+        return out + ["  no agents running"]
+    for a in r["agents"]:
+        p = a["proc"]
+        where = os.path.basename((p["cwd"] or "").rstrip("/")) or "?"
+        out.append("  %-15s %8s   %-22s %-7s %s" % (
+            a["name"], _gb1(a["memory"]) + " GB", where, _words(p["secs"]),
+            "active" if a["active"] else "idle"))
+        kids = [(t["root"]["cmd"], t["memory"], t["secs"]) for t in a["test_runs"]]
+        kids += [(s["cmd"], s["rss"], s["secs"]) for s in a["servers"]]
+        for cmd, memory, secs in kids:
+            out.append(("    └ %-11s %8s   %-22s %s" % (
+                _short(cmd), _gb1(memory) + " GB", "", _words(secs))).rstrip())
+    return out
+
+
+def _problem_lines(r):
+    bad = ([c for c in r["checks"] if c["status"] == "red"]
+           + [c for c in r["checks"] if c["status"] == "warn"])
+    if not bad:
+        return ["Nothing to fix."]
+    out = ["Problems"]
+    for c in bad:
+        out.append("  %s %-24s %s" % ("✗" if c["status"] == "red" else "!",
+                                      c["name"], c["value"]))
+        lines = c["fix"].splitlines() or [c["why"]]
+        out += ["      " + ln for ln in lines if ln]
+        out += ["      $ " + ln for ln in c["cmd"].splitlines() if ln]
+    return out
+
+
+def render_text(r):
+    out = ["host-headroom %s · %s · %s" % (VERSION.rsplit(".", 1)[0],
+                                          r["env"]["label"], _when(r)), ""]
+    out += _verdict_lines(r) + [""] + _running_lines(r) + [""] + _problem_lines(r)
+    if r["verdict"]["unknown"]:
+        out += ["", "Couldn't check: " + ", ".join(r["verdict"]["unknown"])]
+    return "\n".join(out) + "\n"
+
+
+# -- brief (SessionStart hook)
+def brief_readings(probe, cfg, cache=None, now=None):
+    """The fast red checks only: one ps call, no lsof, no sizes, no git."""
+    now = time.time() if now is None else now
+    cache = read_cache(cache_path()) if cache is None else cache
+    env = detect_env(probe)
+    checks = []
+    if _on(cfg, "memory"):
+        checks.append(check_memory(read_memory(probe, env), env))
+    if _on(cfg, "stuck_tests") or _on(cfg, "suites_at_once"):
+        procs = processes(probe)
+        if _on(cfg, "stuck_tests"):
+            checks.append(check_stuck_tests(procs, cfg))
+        if _on(cfg, "suites_at_once"):
+            checks.append(check_suites_at_once(procs, env, cfg))
+    if _on(cfg, "disk"):
+        checks.append(check_disk(probe, env, cfg))
+    if _on(cfg, "chrome_copies"):
+        checks.append(check_chrome_copies(probe))
+    cached, v = None, cache.get("verdict")
+    written = cache.get("written_at")
+    if (isinstance(v, dict) and isinstance(v.get("line"), str)
+            and isinstance(written, (int, float)) and 0 <= now - written < CACHE_FRESH_SECS):
+        cached = {"line": v["line"], "kind": v.get("kind"), "age_secs": int(now - written)}
+    return {"version": VERSION, "checked_at": _stamp(now), "env": dataclasses.asdict(env),
+            "checks": [_check_dict(c) for c in checks if c], "cached_verdict": cached}
+
+
+def render_brief(b):
+    """SessionStart hook JSON when something is red, else None."""
+    red = ["%s: %s" % (c["name"], c["value"]) for c in b["checks"] if c["status"] == "red"]
+    cached = b.get("cached_verdict")
+    if not red and not (cached and cached["kind"] == "no_room"):
+        return None
+    line = "; ".join(red) + "." if red else ""
+    if cached:
+        line += " Last full check (%s ago): %s." % (_words(cached["age_secs"]),
+                                                     cached["line"].rstrip("."))
+    line = " ".join(line.split())
+    return json.dumps({"systemMessage": "host-headroom: " + line,
+                       "hookSpecificOutput": {
+                           "hookEventName": "SessionStart",
+                           "additionalContext": "host-headroom warning: %s Run "
+                           "`host-headroom` for fixes; mention it to the user once." % line}})
+
+
+# ----------------------------------------------------------- html output
+# One self-contained page: verdict, gauges, running now, problems with fixes.
+_CSS = """
+:root{--bg:#f4f6f6;--surface:#fff;--fg:#1d2827;--muted:#56625f;--line:#dfe5e4;
+--accent:#0d9488;--ok:#15803d;--warn:#b45309;--red:#b91c1c;--unknown:#6b7280;--meter:#e6eceb;
+--font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#111716;
+--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--line:#2c3736;--accent:#2dd4bf;--ok:#4ade80;
+--warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;--meter:#24302e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111716;--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;
+--line:#2c3736;--accent:#2dd4bf;--ok:#4ade80;--warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;
+--meter:#24302e;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:17px;line-height:1.5;margin:0}
+.wrap{max-width:760px;margin:0 auto;padding:28px 16px 60px}
+h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 6px}
+.verdict{border-left:6px solid var(--unknown);background:var(--surface);padding:14px 16px;border-radius:0 12px 12px 0}
+.verdict.ok{border-left-color:var(--ok)}.verdict.warn{border-left-color:var(--warn)}.verdict.red{border-left-color:var(--red)}
+.verdict b{display:block;font-size:26px;line-height:1.2}.verdict p{margin:4px 0 0;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:18px;margin-top:22px}
+.tile{border-top:4px solid var(--line);padding-top:8px;min-width:0}
+.tile.ok{border-top-color:var(--ok)}.tile.warn{border-top-color:var(--warn)}
+.tile.red{border-top-color:var(--red)}.tile.unknown{border-top-color:var(--unknown)}
+.k{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.meter{height:12px;border-radius:6px;background:var(--meter);overflow:hidden;margin:6px 0}
+.meter i{display:block;height:100%}.keys{font-size:14px;color:var(--muted)}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:30px 0 6px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}
+td,th{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600}td.n{font-variant-numeric:tabular-nums}tr.kid td:first-child{padding-left:18px;color:var(--muted)}
+.todo{border-left:5px solid var(--warn);background:var(--surface);padding:12px 14px;margin:10px 0;border-radius:0 12px 12px 0}
+.todo.red{border-left-color:var(--red)}.todo b{font-size:19px;display:block}
+.todo p{margin:2px 0 0;color:var(--muted)}
+.fix{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:8px}
+code{font-family:ui-monospace,Menlo,monospace;font-size:14px;background:var(--bg);border:1px solid var(--line);
+border-radius:8px;padding:5px 9px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.cp{font:inherit;font-size:15px;font-weight:700;color:var(--accent);background:none;border:1px solid var(--accent);
+border-radius:8px;padding:4px 12px;cursor:pointer}.cp:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.oks{display:flex;flex-wrap:wrap;gap:8px 18px;color:var(--muted)}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px}
+.none,.foot{color:var(--muted)}.foot{margin-top:34px;font-size:15px}
+"""
+_JS = """document.addEventListener('click',function(ev){var b=ev.target.closest('.cp');if(!b)return;
+var done=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},2000)};
+var pick=function(){var r=document.createRange();r.selectNodeContents(b.previousElementSibling);
+var s=getSelection();s.removeAllRanges();s.addRange(r)};
+try{navigator.clipboard.writeText(b.dataset.cmd).then(done,pick)}catch(err){pick()}});"""
+
+
+def _gauge(e, label, big, sub, used, total, status):
+    pct = 100.0 * used / total if total else 0
+    return ('<div class="tile %s"><div class="k">%s</div><div class="v">%s</div>'
+            '<div class="meter" role="img" aria-label="%s %d%% used"><i style="width:%.0f%%;'
+            'background:var(--%s)"></i></div><div class="keys">%s</div></div>'
+            % (status, e(label), e(big), e(label), pct, pct, status, e(sub)))
+
+
+def render_html(r):
+    e = html.escape
+    v, m, d = r["verdict"], r["memory"], r.get("disk") or {}
+    status = {c["id"]: c["status"] for c in r["checks"]}
+    head = _verdict_lines(r)
+    vclass = {"room": "ok", "room_if": "warn"}.get(v["kind"], "red")
+    gauges = []
+    if m["available"] is not None and m["total"]:
+        gauges.append(_gauge(e, "Memory free", _gb1(m["available"]) + " GB",
+                             "of %s GB" % _gb0(m["total"]), m["total"] - m["available"],
+                             m["total"], status.get("memory", "ok")))
+    else:
+        gauges.append(_gauge(e, "Memory free", "unknown", "couldn't read memory", 0, 0, "unknown"))
+    swap_pct = 100.0 * m["swap_used"] / m["swap_total"] if m["swap_total"] else 0
+    gauges.append(_gauge(e, "Swap used", _gb1(m["swap_used"]) + " GB",
+                         "of %s GB" % _gb1(m["swap_total"]) if m["swap_total"] else "no swap",
+                         m["swap_used"], m["swap_total"],
+                         "red" if swap_pct > 90 else "warn" if swap_pct > 50 else "ok"))
+    if d.get("free") is not None and d.get("total"):
+        gauges.append(_gauge(e, "Disk free", _gb1(d["free"]) + " GB", "of %s GB" % _gb0(d["total"]),
+                             d["total"] - d["free"], d["total"], status.get("disk", "ok")))
+    else:
+        gauges.append(_gauge(e, "Disk free", "unknown", "couldn't read disk", 0, 0, "unknown"))
+    rows = []
+    for a in r["agents"]:
+        p = a["proc"]
+        rows.append("<tr><td>%s</td><td class=n>%s GB</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            e(a["name"]), _gb1(a["memory"]), e(os.path.basename((p["cwd"] or "").rstrip("/")) or "?"),
+            _words(p["secs"]), "active" if a["active"] else "idle"))
+        kids = [(t["root"]["cmd"], t["memory"], t["secs"]) for t in a["test_runs"]]
+        kids += [(s["cmd"], s["rss"], s["secs"]) for s in a["servers"]]
+        rows += ['<tr class="kid"><td>└ %s</td><td class=n>%s GB</td><td></td><td>%s</td><td></td></tr>'
+                 % (e(_short(c)), _gb1(mm), _words(s)) for c, mm, s in kids]
+    table = ('<div class="scroll"><table><tr><th>Agent</th><th>Memory</th><th>Where</th>'
+             '<th>Age</th><th>State</th></tr>%s</table></div>' % "".join(rows)
+             if rows else '<p class="none">No agents running.</p>')
+
+    def fix(c):
+        parts = ["<span>%s</span>" % e(ln) for ln in c["fix"].splitlines() if ln]
+        parts += ['<code>%s</code><button type="button" class="cp" data-cmd="%s">Copy</button>'
+                  % (e(ln), e(ln)) for ln in c["cmd"].splitlines() if ln]
+        return '<div class="fix">%s</div>' % "".join(parts) if parts else ""
+    bad = ([c for c in r["checks"] if c["status"] == "red"]
+           + [c for c in r["checks"] if c["status"] == "warn"])
+    todo = "".join('<div class="todo %s"><b>%s: %s</b><p>%s</p>%s</div>' % (
+        c["status"], e(c["name"]), e(c["value"]), e(c["why"]), fix(c)) for c in bad
+    ) or '<p class="none">Nothing to fix.</p>'
+    oks = "".join('<span title="%s"><span class="dot"></span>%s <small>%s</small></span>' % (
+        e(c["why"]), e(c["name"]), e(c["value"])) for c in r["checks"] if c["status"] == "ok")
+    unknown = ('<h2>Couldn\'t check</h2><p class="none">%s</p>' % e(", ".join(v["unknown"]))
+               if v["unknown"] else "")
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<title>host-headroom</title><style>%s</style></head><body><div class="wrap">'
+            '<h1>host-headroom %s · %s · %s</h1>'
+            '<div class="verdict %s"><b>%s</b>%s</div><div class="tiles">%s</div>'
+            '<h2>Running now</h2>%s<h2>Problems (%d)</h2>%s%s<h2>OK</h2><div class="oks">%s</div>'
+            '<p class="foot">Commands are printed for you to run; host-headroom never runs them.</p>'
+            '</div><script>%s</script></body></html>\n') % (
+        _CSS, e(VERSION), e(r["env"]["label"]), e(_when(r)), vclass, e(head[0]),
+        "".join("<p>%s</p>" % e(x.strip()) for x in head[1:]), "".join(gauges),
+        table, len(bad), todo, unknown, oks, _JS)
+
+
 # ------------------------------------------------------------------ cli
-def main(argv=None):
-    return 0  # placeholder; Task 8 replaces it
+def _ancestors(procs):
+    """This process and every parent above it (the shell, `wt`, the hook)."""
+    by_pid = {p.pid: p for p in procs}
+    mine, pid = set(), os.getpid()
+    while pid > 1 and pid not in mine:
+        mine.add(pid)
+        p = by_pid.get(pid)
+        pid = p.ppid if p else (os.getppid() if pid == os.getpid() else 0)
+    return mine | {os.getppid()}
+
+
+def busy_worktree(probe, path):
+    """Processes working inside path, minus the caller and its parents.
+    None when no process's folder could be read (so busy can't be known)."""
+    procs = processes(probe)
+    if not procs or not _cwds_known(procs, probe):
+        return None
+    skip = _ancestors(procs)
+    return [p for p in procs_in(path, procs, probe) if p.pid not in skip]
+
+
+def _busy_message(path, found):
+    out = ["%s is in use:" % path]
+    for p in found:
+        how = ("end that agent session, or: kill %d" % p.pid
+               if _match_agent(p, DEFAULT_AGENT_PATTERNS) else "kill %d" % p.pid)
+        out.append("  pid %d  %s  (to end it: %s)" % (p.pid, p.cmd[:80], how))
+    out.append("If the worktree was just created, a Worktrunk post-start build may "
+               "still be running; wait for it to finish, then try again.")
+    return "\n".join(out)
+
+
+def _parser():
+    ap = argparse.ArgumentParser(
+        prog="host-headroom",
+        description="Is there room for another AI coding agent on this machine? Read-only.",
+        epilog="host-headroom worktree PATH: exit 1 and list processes if PATH is in use. "
+               "host-headroom guard chrome: not available yet.")
+    out = ap.add_mutually_exclusive_group()
+    out.add_argument("--json", action="store_true", help="everything, as JSON")
+    out.add_argument("--html", metavar="OUT", help="write the dashboard page to OUT")
+    out.add_argument("--brief", action="store_true",
+                     help="Claude Code SessionStart hook JSON; silent unless something is red")
+    ap.add_argument("--config", metavar="PATH", help="config file (default "
+                    "~/.config/host-headroom/config.toml)")
+    ap.add_argument("--version", action="store_true", help="print the version")
+    ap.add_argument("command", nargs="?", choices=["worktree", "guard"])
+    ap.add_argument("target", nargs="?", help="worktree path, or `chrome` for guard")
+    return ap
+
+
+def main(argv=None, probe=None):
+    ap = _parser()
+    args = ap.parse_args(argv)
+    if args.version:
+        print("host-headroom " + VERSION)
+        return 0
+    probe = probe or Probe()
+    if args.command == "guard":
+        if args.target != "chrome":
+            ap.error("usage: host-headroom guard chrome")
+        print("host-headroom: guard chrome is not available yet")
+        return 0
+    if args.command == "worktree":
+        if not args.target:
+            ap.error("usage: host-headroom worktree PATH")
+        found = busy_worktree(probe, args.target)
+        if found is None:
+            print("couldn't check which processes are in %s; not safe to remove it "
+                  "until that can be checked" % args.target)
+            return 1
+        if found:
+            print(_busy_message(args.target, found))
+            return 1
+        return 0
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print("host-headroom: %s" % e, file=sys.stderr)
+        return 2
+    path = cache_path()
+    if args.brief:
+        out = render_brief(brief_readings(probe, cfg, read_cache(path)))
+        if out:
+            print(out)
+        return 0
+    r = readings(probe, cfg, read_cache(path))
+    write_cache(path, r)
+    if args.json:
+        print(json.dumps(r, indent=1))
+    elif args.html:
+        try:
+            with open(args.html, "w", encoding="utf-8") as f:
+                f.write(render_html(r))
+        except OSError as e:
+            print("host-headroom: can't write %s (%s)" % (args.html, e), file=sys.stderr)
+            return 1
+        print("host-headroom: wrote %s" % args.html)
+        print(r["verdict"]["line"])
+    else:
+        sys.stdout.write(render_text(r))
+    return 0
 
 
 if __name__ == "__main__":
