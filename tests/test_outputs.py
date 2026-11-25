@@ -405,11 +405,6 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("couldn't check which processes are in", out)
 
-    def test_guard_chrome_not_yet(self):
-        code, out, _ = self.run_main(["guard", "chrome"])
-        self.assertEqual(code, 0)
-        self.assertIn("not available yet", out)
-
     def test_full_run_writes_cache_to_env_path(self):
         path = os.path.join(tempfile.mkdtemp(), "last.json")
         old = os.environ.get("HOST_HEADROOM_CACHE")

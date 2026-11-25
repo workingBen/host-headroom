@@ -1990,6 +1990,129 @@ def render_html(r):
         table, len(bad), todo, unknown, oks, _JS)
 
 
+# ---------------------------------------------------------------- guards
+# Chrome no-copy guard. On macOS, Chrome copies its whole app (~1 GB or more) into
+# $TMPDIR/../X/com.google.Chrome.code_sign_clone at launch and deletes the copy
+# only on a clean quit; a killed or crashed run leaks one. The flag below stops it.
+# One-off scripts never live in a repo, so this checks the command text and any
+# script file the command runs.
+CHROME_FLAG = "MacAppCodeSignClone"
+# Playwright / Puppeteer launch calls; they count only in text that loads one of those.
+_CG_LAUNCH = re.compile(
+    r"""channel\s*[:=]\s*['"]chrome|"""
+    r"""chromium\s*\.\s*launch(?:_persistent_context|PersistentContext)?\s*\(|"""
+    r"""puppeteer\s*\.\s*launch\s*\(""")
+_CG_LIBRARY = re.compile(r"playwright|puppeteer")
+# The Chrome program itself. In a script file any mention counts (shell scripts keep it
+# in a variable); in a command it counts only where it is the thing being run.
+_CG_BIN = re.compile(r"(?:Google Chrome|Chromium)\.app/Contents/MacOS")
+_CG_BIN_HEAD = re.compile(
+    r"""(?:^|&&|\|\||[;|\n(])\s*["']?/[^"'\n]*(?:Google Chrome|Chromium)\.app/Contents/MacOS""")
+_CG_SCRIPT = re.compile(r"\.(?:c|m)?js$|\.ts$|\.py$|\.sh$|\.rb$")
+# Scripts that load a launcher which already passes the flag.
+_CG_SAFE_HELPERS = ("review_page/launch.cjs", "proofs/shared/review_page")
+_CG_INTERPRETERS = {"node", "python", "python3", "bash", "sh", "zsh", "ruby", "bun", "deno",
+                    "tsx", "ts-node"}
+# Commands that only read or mention text; a Chrome pattern in their arguments is no launch.
+_CG_READ_ONLY = {"grep", "rg", "git", "gh", "cat", "sed", "awk", "head", "tail", "ls", "find",
+                 "echo", "printf", "wc", "diff", "less"}
+
+
+def _cg_run_targets(cmd):
+    """Script paths the command RUNS: `node x.cjs`, `bash x.sh`, `./x.sh` (not `git add x.sh`)."""
+    out = []
+    for seg in re.split(r"&&|\|\||[;|\n]", cmd):
+        try:
+            words = shlex.split(seg, posix=True)
+        except ValueError:
+            words = seg.split()
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):  # FOO=bar node x.js
+            words.pop(0)
+        if words and words[0] in ("npx", "exec", "env", "time", "nice"):
+            words.pop(0)
+        if not words:
+            continue
+        head = os.path.basename(words[0])
+        if head in _CG_INTERPRETERS:
+            if "-n" in words or "--check" in words:  # syntax check only, nothing runs
+                continue
+            rest = [w for w in words[1:] if not w.startswith("-")]
+            if rest:
+                out.append(rest[0])
+        elif _CG_SCRIPT.search(words[0]):
+            out.append(words[0])
+    return out
+
+
+def _cg_script_files(cmd, cwd):
+    dirs = [cwd]
+    for m in re.finditer(r"(?:^|[;&|]\s*)cd\s+([^;&|]+)", cmd):
+        d = os.path.expanduser(m[1].strip().strip("\"'"))
+        dirs.append(d if os.path.isabs(d) else os.path.join(cwd, d))
+    found = []
+    for w in _cg_run_targets(cmd):
+        if "$" in w or not _CG_SCRIPT.search(w) or "/node_modules/" in w:
+            continue
+        for d in dirs:
+            p = os.path.join(d, os.path.expanduser(w))
+            if os.path.isfile(p) and os.path.getsize(p) < 2_000_000 and p not in found:
+                found.append(p)
+                break
+    return found
+
+
+def _cg_offends(text, is_command=False):
+    if CHROME_FLAG in text or any(h in text for h in _CG_SAFE_HELPERS):
+        return False
+    if _CG_LIBRARY.search(text) and _CG_LAUNCH.search(text):
+        return True
+    return bool((_CG_BIN_HEAD if is_command else _CG_BIN).search(text))
+
+
+def chrome_guard(cmd, cwd, platform=None):
+    """None when the command may run; otherwise the refusal message. A no-op off macOS."""
+    if (platform or sys.platform) != "darwin" or not cmd:
+        return None
+    cwd = cwd or os.getcwd()
+    culprits = []
+    first = (cmd.split() or [""])[0]
+    if os.path.basename(first) not in _CG_READ_ONLY and _cg_offends(cmd, is_command=True):
+        culprits.append("this command")
+    for p in _cg_script_files(cmd, cwd):
+        try:
+            with open(p, errors="replace") as f:
+                if _cg_offends(f.read()):
+                    culprits.append(p)
+        except OSError:
+            pass
+    if not culprits:
+        return None
+    return ("host-headroom Chrome guard: " + ", ".join(culprits) + " launches Chrome without "
+            "--disable-features=MacAppCodeSignClone. Every killed or crashed run then leaves a "
+            "copy of Chrome (1 GB or more) in $TMPDIR/../X. Add the flag, e.g. "
+            "chromium.launch({ channel: 'chrome', args: ['--disable-features=MacAppCodeSignClone'] }) "
+            "or pass it on the Chrome command line, then run again.")
+
+
+def _guard_chrome_cli():
+    """PreToolUse hook: JSON on stdin; exit 2 with the message on stderr to refuse.
+    Anything unparseable or not a Bash command is let through."""
+    try:
+        data = json.load(sys.stdin)
+        tool_input = data.get("tool_input")
+        cmd = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
+        cwd = data.get("cwd")
+        if not isinstance(cmd, str) or not isinstance(cwd or "", str):
+            return 0
+        msg = chrome_guard(cmd, cwd or os.getcwd())
+    except (ValueError, AttributeError, OSError):
+        return 0
+    if msg:
+        print(msg, file=sys.stderr)
+        return 2
+    return 0
+
+
 # ------------------------------------------------------------------ cli
 def _ancestors(procs):
     """This process and every parent above it (the shell, `wt`, the hook)."""
@@ -2028,7 +2151,8 @@ def _parser():
         prog="host-headroom",
         description="Is there room for another AI coding agent on this machine? Read-only.",
         epilog="host-headroom worktree PATH: exit 1 and list processes if PATH is in use. "
-               "host-headroom guard chrome: not available yet.")
+               "host-headroom guard chrome: PreToolUse hook, reads JSON on stdin, "
+               "exit 2 refuses a Chrome launch without the no-copy flag.")
     out = ap.add_mutually_exclusive_group()
     out.add_argument("--json", action="store_true", help="everything, as JSON")
     out.add_argument("--html", metavar="OUT", help="write the dashboard page to OUT")
@@ -2052,8 +2176,7 @@ def main(argv=None, probe=None):
     if args.command == "guard":
         if args.target != "chrome":
             ap.error("usage: host-headroom guard chrome")
-        print("host-headroom: guard chrome is not available yet")
-        return 0
+        return _guard_chrome_cli()
     if args.command == "worktree":
         if not args.target:
             ap.error("usage: host-headroom worktree PATH")
