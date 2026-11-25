@@ -1463,6 +1463,12 @@ def check_leftovers(probe):
                       os.path.join(home, ".cache/ms-playwright")) if os.path.isdir(p)]
     pw_size = size_of(pw)[0]
     why = "%d Remotion render folders" % len(paths) + note
+    if paths:
+        sized = sorted(((size_of([p])[0], p) for p in paths), key=lambda t: (-t[0], t[1]))
+        why += ": " + ", ".join("%s (%s GB)" % (os.path.basename(p), _gb1(n))
+                                for n, p in sized[:5])
+        if len(sized) > 5:
+            why += ", +%d more" % (len(sized) - 5)
     if pw:
         why += "; Playwright browsers use %s GB (for information)" % _gb1(pw_size)
     status = "red" if total > 2 * GB else "warn" if total > 500 * MB else "ok"

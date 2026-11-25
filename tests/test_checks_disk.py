@@ -390,6 +390,50 @@ class Others(TempCase):
                 return None
         self.assertIsNone(check_test_dbs(NoPg(""), cfg()))
 
+    def test_leftovers_names_the_biggest_folders(self):
+        class _Linux(Probe):
+            platform = "linux"
+        write(os.path.join(self.tmp, "remotion-small", "f"), 10)
+        write(os.path.join(self.tmp, "remotion-big", "f"), 5000)
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
+            c = check_leftovers(_Linux())
+        self.assertIn("remotion-big", c.why)
+        self.assertIn("remotion-small", c.why)
+        self.assertLess(c.why.index("remotion-big"), c.why.index("remotion-small"))
+        self.assertIn("2 Remotion render folders", c.why)
+
+    def test_leftovers_caps_names_at_five(self):
+        class _Linux(Probe):
+            platform = "linux"
+        for i in range(7):
+            write(os.path.join(self.tmp, "remotion-%d" % i, "f"), 10 + i)
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
+            c = check_leftovers(_Linux())
+        self.assertIn("+2 more", c.why)
+        self.assertNotIn("remotion-0 ", c.why)
+
+    def test_leftovers_names_the_biggest_folders(self):
+        class _Linux(Probe):
+            platform = "linux"
+        write(os.path.join(self.tmp, "remotion-small", "f"), 10)
+        write(os.path.join(self.tmp, "remotion-big", "f"), 5000)
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
+            c = check_leftovers(_Linux())
+        self.assertIn("remotion-big", c.why)
+        self.assertIn("remotion-small", c.why)
+        self.assertLess(c.why.index("remotion-big"), c.why.index("remotion-small"))
+        self.assertIn("2 Remotion render folders", c.why)
+
+    def test_leftovers_caps_names_at_five(self):
+        class _Linux(Probe):
+            platform = "linux"
+        for i in range(7):
+            write(os.path.join(self.tmp, "remotion-%d" % i, "f"), 10 + i)
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
+            c = check_leftovers(_Linux())
+        self.assertIn("+2 more", c.why)
+        self.assertNotIn("remotion-0 ", c.why)
+
 
 if __name__ == "__main__":
     unittest.main()
