@@ -1522,6 +1522,8 @@ class Verdict:
     unknown: list            # what could not be checked
     estimated: bool          # footprints are defaults: no agents to measure
     line: str
+    footprint_idle: int = 0   # bytes per idle session the fit divided by
+    footprint_tests: int = 0  # bytes per session that runs its tests
 
 
 def _median(values):
@@ -1667,11 +1669,11 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     if unknown:
         line = line.rstrip(".") + ". Couldn't check: " + ", ".join(unknown)
     return Verdict(kind, idle_fit, tests_fit, needs, reasons, unknown,
-                   estimated, line)
+                   estimated, line, int(idle_fp), int(tests_fp))
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 CACHE_FRESH_SECS = 30 * 60
 
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- `--json` now carries `verdict.footprint_idle` and `verdict.footprint_tests` (bytes):
+  the exact per-session sizes the verdict divided by.
+- Reads processes from `/proc` when `ps` is missing (Linux containers).
+
 ## 1.0.0 (unreleased)
 
 - One verdict first: room for another agent, room if you free something, or no room.
