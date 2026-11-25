@@ -430,6 +430,20 @@ class Others(TempCase):
                 return out
         return Pg()
 
+    def test_test_dbs_query_gets_a_long_timeout(self):
+        """pg_database_size took 12 s on a Mac busy writing files (wild run
+        mac8-20261125-2); the default 5 s turned that into "couldn't check"."""
+        seen = []
+        class Pg(Probe):
+            def which(self, name):
+                return "/bin/psql"
+            def run(self, cmd, timeout=5):
+                seen.append(timeout)
+                return "app_test|5\n"
+        check_test_dbs(Pg(), cfg(), wts=[])
+        self.assertEqual(seen, [hh.PSQL_TIMEOUT])
+        self.assertGreaterEqual(hh.PSQL_TIMEOUT, 20)
+
     def _app(self, *names):
         """Real repo folders under self.tmp; returns a config scanning it."""
         for n in names:
