@@ -1475,27 +1475,45 @@ def _leftover_dbs(dbs, wts, repos, roots=()):
     return gone, unjudged
 
 
-# pg_database_size walks every database's files; on a Mac busy writing to disk
-# it took 12 s (wild run mac8-20261125-2), so the usual 5 s is too short.
-PSQL_TIMEOUT = 20
+# Naming and sizing are two queries. The names are a plain catalog read (0.8 s
+# idle, mostly psql starting up). pg_database_size walks every database's files:
+# 12 s on a Mac busy writing files (wild run mac8-20261125-2), past 20 s in run 4,
+# so sizing gets its own time limit and failing it only loses the sizes. The two
+# limits add up to 1.0.3's single 20 s limit.
+PSQL_NAMES_TIMEOUT = 8
+PSQL_SIZES_TIMEOUT = 12
+_TEST_DB_WHERE = "from pg_database where datname like '%test%'"
+
+
+def _psql(probe, sql, timeout):
+    return probe.run(["psql", "-w", "-d", "postgres", "-Atqc", sql], timeout=timeout)
 
 
 def check_test_dbs(probe, cfg, wts=_UNSET):
     """wts: an already-made list_worktrees() result (None = couldn't list)."""
     if not probe.which("psql"):
         return None                      # Postgres is optional
-    out = probe.run(["psql", "-w", "-d", "postgres", "-Atqc", "select datname, pg_database_size(datname) "
-                     "from pg_database where datname like '%test%'"],
-                    timeout=PSQL_TIMEOUT)
+    out = _psql(probe, "select datname " + _TEST_DB_WHERE, PSQL_NAMES_TIMEOUT)
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
-    dbs = []
-    for line in out.splitlines():
-        name, _, n = line.rpartition("|")
-        if n.strip().isdigit():
-            dbs.append((name.strip(), int(n)))
+    names = sorted({line.strip() for line in out.splitlines() if line.strip()})
+    sized = False
+    sizes = {}
+    if names:
+        sized_out = _psql(probe, "select datname, pg_database_size(datname) " + _TEST_DB_WHERE,
+                          PSQL_SIZES_TIMEOUT)
+        if sized_out is not None:
+            sized = True
+            for line in sized_out.splitlines():
+                name, _, n = line.rpartition("|")
+                if n.strip().isdigit():
+                    sizes[name.strip()] = int(n)
+    # A database made between the two queries has no size: count it as 0.
+    dbs = [(nm, sizes.get(nm, 0)) for nm in names]
     dbs.sort(key=lambda t: (-t[1], t[0]))
     n, total = len(dbs), sum(sz for _, sz in dbs)
+    value = "%d · %s GB" % (n, _gb1(total)) if sized or not names else "%d · size unknown" % n
+    unsized = " (sizes couldn't be read)" if names and not sized else ""
     has_wt = any(_WT_DB.match(name) for name, _ in dbs)
     repos = _repos(cfg.roots) if has_wt else []
     if wts is _UNSET:
@@ -1509,8 +1527,8 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
             len(gone), "" if len(gone) == 1 else "s", ", ".join(nm for nm, _ in gone[:8]))
         if len(gone) > 8:
             why += ", +%d more" % (len(gone) - 8)
-        return Check("test_dbs", "Test databases", "disk", status,
-                     "%d · %s GB" % (n, _gb1(total)), why,
+        why += unsized
+        return Check("test_dbs", "Test databases", "disk", status, value, why,
                      "Drop the databases whose worktree is gone.",
                      "\n".join("dropdb --if-exists " + shlex.quote(nm) for nm, _ in gone),
                      sum(sz for _, sz in gone), "disk")
@@ -1522,8 +1540,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         why += " (couldn't list worktrees, so none are called leftover)"
     elif unjudged:
         why += " (%d worktree databases not judged: their repo isn't under roots)" % len(unjudged)
-    return Check("test_dbs", "Test databases", "disk", status,
-                 "%d · %s GB" % (n, _gb1(total)), why)
+    return Check("test_dbs", "Test databases", "disk", status, value, why + unsized)
 
 
 def _glob_mine(pattern):
