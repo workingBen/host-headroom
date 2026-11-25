@@ -141,6 +141,15 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(noise("python3 -u /x/host_headroom.py --json"))
         self.assertTrue(noise("/usr/local/bin/host-headroom --brief"))
         self.assertTrue(noise("/usr/local/bin/wt-headroom"))
+        self.assertTrue(noise("/Library/Frameworks/Python.framework/Versions/3.12/Resources/"
+                              "Python.app/Contents/MacOS/Python /x/host_headroom.py --json"))
+        self.assertTrue(noise("python3 -X utf8 /x/host_headroom.py"))
+        self.assertTrue(noise("python3 -m host_headroom"))
+        self.assertTrue(noise("/usr/bin/env python3 /x/host-headroom"))
+        self.assertTrue(noise("/usr/bin/env FOO=1 python3 -W ignore /x/host-headroom --brief"))
+        self.assertTrue(noise("sh /x/wt-headroom"))
+        self.assertFalse(noise("python3 /x/run.py host_headroom.py"))
+        self.assertFalse(noise("node /tmp/host-headroom-demo/jest"))
         self.assertFalse(noise("node /tmp/host-headroom-demo/node_modules/.bin/jest"))
         self.assertFalse(noise("python3 /tmp/host-headroom-x/run_tests.py"))
 

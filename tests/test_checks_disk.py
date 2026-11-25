@@ -1,4 +1,5 @@
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -329,16 +330,18 @@ class Others(TempCase):
         self.assertEqual(c.status, "ok")
 
     def test_leftovers_thresholds(self):
+        class _Linux(Probe):
+            platform = "linux"
         write(os.path.join(self.tmp, "remotion-abc", "f"), 600 * MB // 1000)
         with mock.patch.dict(os.environ, {"TMPDIR": self.tmp}), \
                 mock.patch.dict(os.environ, {"HOME": self.tmp}):
-            self.assertEqual(check_leftovers(Probe()).status, "ok")
+            self.assertEqual(check_leftovers(_Linux()).status, "ok")
             with mock.patch.object(hh, "size_of", return_value=(GB, False)):
-                c = check_leftovers(Probe())
+                c = check_leftovers(_Linux())
             self.assertEqual(c.status, "warn")
             self.assertEqual(c.cmd, 'rm -rf "$TMPDIR"/remotion-*')
             with mock.patch.object(hh, "size_of", return_value=(3 * GB, False)):
-                self.assertEqual(check_leftovers(Probe()).status, "red")
+                self.assertEqual(check_leftovers(_Linux()).status, "red")
 
     def test_agent_files(self):
         write(os.path.join(self.tmp, ".claude", "f"), 100)
@@ -412,28 +415,6 @@ class Others(TempCase):
         self.assertIn("+2 more", c.why)
         self.assertNotIn("remotion-0 ", c.why)
 
-    def test_leftovers_names_the_biggest_folders(self):
-        class _Linux(Probe):
-            platform = "linux"
-        write(os.path.join(self.tmp, "remotion-small", "f"), 10)
-        write(os.path.join(self.tmp, "remotion-big", "f"), 5000)
-        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
-            c = check_leftovers(_Linux())
-        self.assertIn("remotion-big", c.why)
-        self.assertIn("remotion-small", c.why)
-        self.assertLess(c.why.index("remotion-big"), c.why.index("remotion-small"))
-        self.assertIn("2 Remotion render folders", c.why)
-
-    def test_leftovers_caps_names_at_five(self):
-        class _Linux(Probe):
-            platform = "linux"
-        for i in range(7):
-            write(os.path.join(self.tmp, "remotion-%d" % i, "f"), 10 + i)
-        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
-            c = check_leftovers(_Linux())
-        self.assertIn("+2 more", c.why)
-        self.assertNotIn("remotion-0 ", c.why)
-
     def test_repos_search_depth_two(self):
         for d in ("org/repo", "plain", "plain/sub", "node_modules/x", ".hid/y"):
             os.makedirs(os.path.join(self.tmp, d, ".git"))
@@ -449,34 +430,119 @@ class Others(TempCase):
                 return out
         return Pg()
 
-    def _wt(self, name):
-        return hh.Worktree("/code/app/" + name, "b", [], 0, True, True, False, "/code/app")
+    def _app(self, *names):
+        """Real repo folders under self.tmp; returns a config scanning it."""
+        for n in names:
+            os.makedirs(os.path.join(self.tmp, n, ".git"))
+        return cfg(roots=[self.tmp])
+
+    def _wt(self, name, repo="app"):
+        return hh.Worktree(os.path.join(self.tmp, "wts", name), "b", [], 0, True, True,
+                           False, os.path.join(self.tmp, repo))
 
     def test_test_dbs_names_leftovers_of_gone_worktrees(self):
         out = ("app_test|1000\napp_test_wt_gone|5000\napp_test_wt_gone_2|3000\n"
                "app_test_wt_alive|9000\n")
-        c = check_test_dbs(self._pg(out), cfg(), wts=[self._wt("wt-alive")])
+        c = check_test_dbs(self._pg(out), self._app("app"), wts=[self._wt("wt-alive")])
         self.assertEqual(c.status, "warn")
         self.assertIn("2 leftover test databases (their worktree is gone): "
                       "app_test_wt_gone, app_test_wt_gone_2", c.why)
         self.assertNotIn("app_test_wt_alive", c.why)
-        self.assertEqual(c.fix and c.cmd.splitlines(),
+        self.assertTrue(c.fix)
+        self.assertEqual(c.cmd.splitlines(),
                          ["dropdb --if-exists app_test_wt_gone",
                           "dropdb --if-exists app_test_wt_gone_2"])
         self.assertEqual(c.frees, 8000)
 
+    def test_test_dbs_one_leftover_is_singular(self):
+        c = check_test_dbs(self._pg("app_test_wt_gone|5\n"), self._app("app"), wts=[])
+        self.assertIn("1 leftover test database (", c.why)
+
     def test_test_dbs_worktrees_unlisted_claims_no_leftovers(self):
-        out = "app_test_wt_gone|5000\n"
-        c = check_test_dbs(self._pg(out), cfg(), wts=None)
-        self.assertEqual(c.status, "ok")
-        self.assertEqual(c.cmd, "")
+        c = check_test_dbs(self._pg("app_test_wt_gone|5000\n"), self._app("app"), wts=None)
+        self.assertEqual((c.status, c.cmd), ("ok", ""))
         self.assertIn("couldn't list worktrees", c.why)
+
+    def test_test_dbs_digit_topic_is_not_a_parallel_suffix(self):
+        out = "app_test_wt_ttf_video_3|5\napp_test_wt_ttf_video_3_0|4\n"
+        c = check_test_dbs(self._pg(out), self._app("app"),
+                           wts=[self._wt("wt-ttf-video-3")])
+        self.assertEqual((c.status, c.cmd), ("ok", ""))
+
+    def test_test_dbs_parallel_suffix_still_matches_its_worktree(self):
+        c = check_test_dbs(self._pg("app_test_wt_x_2|5\n"), self._app("app"),
+                           wts=[self._wt("wt-x")])
+        self.assertEqual(c.cmd, "")
+
+    def test_test_dbs_no_roots_means_unlisted(self):
+        c = check_test_dbs(self._pg("app_test_wt_gone|5\n"), cfg(), wts=[])
+        self.assertEqual((c.status, c.cmd), ("ok", ""))
+        self.assertIn("couldn't list worktrees", c.why)
+
+    def test_readings_with_no_roots_never_prints_dropdb(self):
+        from tests.fixture_probe import FixtureProbe
+        class Pg(FixtureProbe):
+            def which(self, name):
+                return "/bin/psql" if name == "psql" else super().which(name)
+            def run(self, cmd, timeout=5):
+                if cmd[0] == "psql":
+                    return "app_test_wt_gone|5000\n"
+                return super().run(cmd, timeout)
+        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files",
+                                                    "chrome_copies"]})
+        r = hh.readings(Pg("linux-host"), conf, cache={}, now=1795000000.0)
+        c = [c for c in r["checks"] if c["id"] == "test_dbs"][0]
+        self.assertNotIn("dropdb", json.dumps(c))
+        self.assertEqual(c["status"], "ok")
+
+    def test_test_dbs_only_judged_against_their_own_repo(self):
+        out = "other_test_wt_x|5\napp_test_wt_x|4\n"
+        c = check_test_dbs(self._pg(out), self._app("app", "other"),
+                           wts=[self._wt("wt-x", "other")])
+        # other's worktree is alive; app has none, so only app's DB is gone
+        self.assertEqual(c.cmd, "dropdb --if-exists app_test_wt_x")
+
+    def test_test_dbs_unknown_app_is_not_judged(self):
+        c = check_test_dbs(self._pg("stranger_test_wt_x|5\n"), self._app("app"), wts=[])
+        self.assertEqual((c.status, c.cmd), ("ok", ""))
+        self.assertIn("isn't under roots", c.why)
+
+    def test_test_dbs_repo_with_git_file_is_not_scanned(self):
+        os.makedirs(os.path.join(self.tmp, "sub"))
+        with open(os.path.join(self.tmp, "sub", ".git"), "w") as f:
+            f.write("gitdir: ../x")
+        c = check_test_dbs(self._pg("sub_test_wt_x|5\n"), cfg(roots=[self.tmp]), wts=[])
+        self.assertEqual(c.cmd, "")
+
+    def test_test_dbs_needs_test_wt_not_just_wt(self):
+        c = check_test_dbs(self._pg("hw_wt_tracker_test|5\n"), self._app("hw_wt_tracker"),
+                           wts=[])
+        self.assertEqual((c.status, c.cmd), ("ok", ""))
 
     def test_test_dbs_ok_names_largest_three(self):
         out = "a_test|1\nb_test|4\nc_test|3\nd_test|2\n"
         c = check_test_dbs(self._pg(out), cfg(), wts=[])
         self.assertIn("b_test, c_test, d_test", c.why)
         self.assertNotIn("a_test", c.why)
+
+    def test_repos_dedupes_symlink_aliases(self):
+        os.makedirs(os.path.join(self.tmp, "repo", ".git"))
+        os.symlink(self.tmp, os.path.join(self.tmp, "link"))
+        self.assertEqual(hh._repos([self.tmp]), [os.path.join(self.tmp, "repo")])
+
+    def test_leftovers_sizes_each_folder_once(self):
+        class _Linux(Probe):
+            platform = "linux"
+        write(os.path.join(self.tmp, "remotion-a", "f"), 10)
+        calls = []
+        real = hh.size_of
+        def counting(paths):
+            calls.append(list(paths))
+            return real(paths)
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}), \
+                mock.patch.object(hh, "size_of", counting):
+            check_leftovers(_Linux())
+        self.assertEqual(sum(1 for c in calls if any("remotion-a" in p for p in c)), 1)
 
 
 if __name__ == "__main__":
