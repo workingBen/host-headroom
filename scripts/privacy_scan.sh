@@ -10,8 +10,10 @@
 # lives in the repo. The scan prints locations only, never the matched text.
 # Generic leaks: home-directory paths other than the documented examples, and
 # email addresses other than noreply ones.
-# Exit: 0 clean, 1 hits, 2 cannot run (no terms file).
+# Binary files are scanned as bytes (NUL bytes become newlines).
+# Exit: 0 clean, 1 hits, 2 cannot run or a step failed (never a silent pass).
 set -u
+set -o pipefail
 export LC_ALL=C
 
 generic_only=0
@@ -48,7 +50,8 @@ function generic(l,   rest, tok, hit) {
   rest = l
   while (match(rest, /[a-z0-9._%+-]+@[a-z0-9-][a-z0-9.-]*\.[a-z][a-z]+/)) {
     tok = substr(rest, RSTART, RLENGTH)
-    if (tok != "noreply@anthropic.com" && tok !~ /@users\.noreply\.github\.com$/) hit = 1
+    if (tok != "noreply@anthropic.com" && tok !~ /@users\.noreply\.github\.com$/ &&
+        tok !~ /@([a-z0-9-]+\.)*example\.(com|org|net)$/) hit = 1
     rest = substr(rest, RSTART + RLENGTH)
   }
   return hit
@@ -90,32 +93,53 @@ mode == "history" {
   if (c == "+" || c == "-" || c == " ") {
     if (c != " ") check(substr($0, 2), "history " sha " " (file == "" ? ofile : file) ":" ln (c == "-" ? " (removed line)" : ""))
     if (c != "-") ln++
+  } else if (c != "\\") {
+    # a NUL-split continuation of a binary line: still content, check it
+    check($0, "history " sha " " (file == "" ? ofile : file) ":" ln)
   }
 }
-END { exit hits > 0 ? 1 : 0 }
+END { exit (hits > 0 ? 1 : 0) }
 '
 
-total=0
 out=$(mktemp) || exit 2
-trap 'rm -f "$out"' EXIT
+log=$(mktemp) || exit 2
+trap 'rm -f "$out" "$log"' EXIT
 
-# 1. Working tree: tracked files only, text files only.
-while IFS= read -r f; do
-  [ -f "$f" ] || continue
-  grep -qI . "$f" 2>/dev/null || continue
-  awk -v mode=tree -v name="$f" -v tf="$terms_file" "$AWK_PROG" "$f" >>"$out"
-done < <(git ls-files)
+# Run the matcher; status 0 (clean) and 1 (hits) are fine, anything else is a failure.
+fail() { echo "scan failed: $1" >&2; exit 2; }
+scan() { # scan <step> <awk args...>; reads stdin
+  local step="$1"; shift
+  tr '\0' '\n' | awk "$@" >>"$out"
+  local st=("${PIPESTATUS[@]}")
+  [ "${st[0]}" = 0 ] || fail "$step (tr)"
+  case "${st[1]}" in 0|1) ;; *) fail "$step (awk)" ;; esac
+}
 
-# 2. History, every ref.
-if git rev-parse --verify -q HEAD >/dev/null 2>&1 || [ -n "$(git for-each-ref 2>/dev/null)" ]; then
-  git log -p --all --no-color --format='@@COMMIT %H%n@@AUTH %an <%ae>%n@@COMM %cn <%ce>%n@@MSG %B%n@@END' 2>/dev/null |
-    awk -v mode=history -v tf="$terms_file" "$AWK_PROG" >>"$out"
+# 1. Working tree: every tracked file, binaries as bytes, NUL-separated names.
+files=$(mktemp) || exit 2
+trap 'rm -f "$out" "$log" "$files"' EXIT
+git ls-files -z >"$files" || fail "git ls-files"
+while IFS= read -r -d '' f; do
+  if [ -L "$f" ]; then
+    readlink "$f" | scan "tree $f" -v mode=tree -v name="$f" -v tf="$terms_file" "$AWK_PROG"
+  elif [ -f "$f" ] && [ -r "$f" ]; then
+    scan "tree $f" -v mode=tree -v name="$f" -v tf="$terms_file" "$AWK_PROG" <"$f"
+  else
+    echo "scan failed: tracked path is not a readable file: $f" >&2
+    exit 2
+  fi
+done <"$files"
+
+# 2. History, every ref (binary diffs as text).
+if [ -n "$(git for-each-ref 2>/dev/null)" ]; then
+  git log -p --all --text --no-color --format='@@COMMIT %H%n@@AUTH %an <%ae>%n@@COMM %cn <%ce>%n@@MSG %B%n@@END' >"$log" \
+    || fail "git log"
+  scan history -v mode=history -v tf="$terms_file" "$AWK_PROG" <"$log"
 fi
 
 total=$(wc -l <"$out" | tr -d ' ')
 if [ "$total" -gt 0 ]; then
   sort -u "$out"
-  echo "$total hits" >&2
   echo "privacy scan: $total hits"
   exit 1
 fi

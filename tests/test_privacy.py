@@ -65,11 +65,86 @@ class PrivacyScanTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("no private-terms file", r.stderr + r.stdout)
 
-    def test_generic_leaks(self):
+    def fresh(self, name):
+        self.repo = os.path.join(self.tmp.name, name)
+        os.mkdir(self.repo)
+        git(self.repo, "init", "-q")
+
+    def test_generic_path_leak(self):
         self.commit("a.txt", "path /" + "Users/bob/x\n")
         self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
-        self.commit("a.txt", "mail bob@" + "example.com\n")
+
+    def test_generic_email_leak(self):
+        self.fresh("email")
+        self.commit("a.txt", "mail bob@" + "gmail.com\n")
         self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
+
+    def test_reserved_example_domains_allowed(self):
+        self.commit("a.txt", "a@example.com b@example.org c@mail.example.net\n")
+        self.assertEqual(self.scan("--generic-only", terms="").returncode, 0)
+
+    def test_generic_leak_only_in_history(self):
+        self.commit("a.txt", "x@" + "gmail.com\n")
+        self.commit("a.txt", "clean\n")
+        r = self.scan("--generic-only", terms="")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("history", r.stdout)
+
+    def test_empty_or_comment_only_terms_file_exits_2(self):
+        self.commit("a.txt", "fine\n")
+        with open(self.terms, "w") as f:
+            f.write("# nothing\n\n")
+        self.assertEqual(self.scan().returncode, 2)
+        with open(self.terms, "w") as f:
+            f.write("")
+        self.assertEqual(self.scan().returncode, 2)
+
+    def test_terms_match_literally(self):
+        with open(self.terms, "w") as f:
+            f.write("a.b* (c)\n")
+        self.commit("a.txt", "axb (c)\naab (c)\n")
+        self.assertEqual(self.scan().returncode, 0)
+        self.commit("a.txt", "x a.b* (c) y\n")
+        self.assertEqual(self.scan().returncode, 1)
+
+    def test_non_ascii_filename_is_scanned(self):
+        self.commit("caf\u00e9 \"q\".txt", "zebracorn\n")
+        r = self.scan()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("tree ", r.stdout)
+
+    def test_binary_file_is_scanned(self):
+        path = os.path.join(self.repo, "b.bin")
+        with open(path, "wb") as f:
+            f.write(b"\x00\x01\xffzebracorn\x00\x02")
+        git(self.repo, "add", "b.bin")
+        git(self.repo, "commit", "-q", "-m", "c")
+        r = self.scan()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("tree b.bin", r.stdout)
+        self.assertIn("history", r.stdout)
+
+    def test_failing_awk_is_not_clean(self):
+        self.commit("a.txt", "fine\n")
+        shim = os.path.join(self.tmp.name, "shim")
+        os.mkdir(shim)
+        with open(os.path.join(shim, "awk"), "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null\nexit 3\n")
+        os.chmod(os.path.join(shim, "awk"), 0o755)
+        env = dict(os.environ, HOST_HEADROOM_PRIVATE_TERMS=self.terms,
+                   PATH=shim + os.pathsep + os.environ["PATH"])
+        r = subprocess.run(["bash", SCAN], cwd=self.repo, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("scan failed", r.stderr)
+        self.assertNotIn("clean", r.stdout)
+
+    def test_tracked_but_missing_file_exits_2(self):
+        self.commit("a.txt", "fine\n")
+        os.remove(os.path.join(self.repo, "a.txt"))
+        r = self.scan()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("a.txt", r.stderr)
 
     def test_generic_only_needs_no_terms_file(self):
         self.commit("a.txt", "fine zebracorn\n")
