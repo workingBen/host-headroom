@@ -453,14 +453,46 @@ class Others(TempCase):
         self.assertIn("datname", seen[0][0])
         self.assertIn("pg_database_size", seen[1][0])
 
-    def test_test_dbs_timeouts_stay_within_the_old_budget(self):
-        """Two queries, but the worst case stays about where 1.0.3's one 20 s
-        query was."""
+    def _timed_pg(self, names_secs, out="app_test|5\n"):
+        """A psql fake on a fake clock: the names query takes `names_secs`."""
+        now = [100.0]
         seen = []
-        check_test_dbs(self._pg("app_test|5\n", seen=seen), cfg(), wts=[])
-        self.assertEqual([t for _, t in seen], [hh.PSQL_NAMES_TIMEOUT, hh.PSQL_SIZES_TIMEOUT])
-        self.assertLessEqual(hh.PSQL_NAMES_TIMEOUT + hh.PSQL_SIZES_TIMEOUT, 20)
-        self.assertGreaterEqual(hh.PSQL_SIZES_TIMEOUT, 12)   # run 2 measured 12 s
+        class Pg(Probe):
+            def which(self, name):
+                return "/bin/psql"
+            def run(self, cmd, timeout=5):
+                seen.append(timeout)
+                if "pg_database_size" not in cmd[-1]:
+                    now[0] += names_secs
+                return pg_reply(cmd, out)
+        return Pg(), seen, mock.patch.object(hh, "_clock", lambda: now[0])
+
+    def test_test_dbs_budget_is_twenty_seconds_with_names_capped(self):
+        """Two queries, but the worst case stays where 1.0.3's one 20 s query was."""
+        self.assertEqual((hh.PSQL_NAMES_TIMEOUT, hh.PSQL_BUDGET), (8, 20))
+
+    def test_test_dbs_sizes_get_what_is_left_of_the_budget(self):
+        probe, seen, clock = self._timed_pg(0.8)
+        with clock:
+            c = check_test_dbs(probe, cfg(), wts=[])
+        self.assertEqual(seen[0], hh.PSQL_NAMES_TIMEOUT)
+        self.assertAlmostEqual(seen[1], 19.2)
+        self.assertNotIn("sizes couldn't be read", c.why)
+
+    def test_test_dbs_slow_names_leave_less_for_sizes(self):
+        probe, seen, clock = self._timed_pg(7.5)
+        with clock:
+            check_test_dbs(probe, cfg(), wts=[])
+        self.assertAlmostEqual(seen[1], 12.5)
+        self.assertLessEqual(7.5 + seen[1], hh.PSQL_BUDGET)
+
+    def test_test_dbs_no_budget_left_skips_sizing(self):
+        probe, seen, clock = self._timed_pg(19.5)
+        with clock:
+            c = check_test_dbs(probe, cfg(), wts=[])
+        self.assertEqual(len(seen), 1)
+        self.assertIn("(sizes couldn't be read)", c.why)
+        self.assertEqual(c.status, "ok")
 
     def test_test_dbs_no_databases_skips_the_sizes_query(self):
         seen = []

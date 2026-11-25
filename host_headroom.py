@@ -1501,10 +1501,11 @@ def _leftover_dbs(dbs, wts, repos, roots=()):
 # Naming and sizing are two queries. The names are a plain catalog read (0.8 s
 # idle, mostly psql starting up). pg_database_size walks every database's files:
 # 12 s on a Mac busy writing files (wild run mac8-20261125-2), past 20 s in run 4,
-# so sizing gets its own time limit and failing it only loses the sizes. The two
-# limits add up to 1.0.3's single 20 s limit.
+# so sizing gets its own time limit and failing it only loses the sizes. Names
+# get at most 8 s; sizes get whatever is left of 1.0.3's single 20 s limit.
 PSQL_NAMES_TIMEOUT = 8
-PSQL_SIZES_TIMEOUT = 12
+PSQL_BUDGET = 20
+_clock = time.monotonic                  # tests replace it
 _TEST_DB_WHERE = "from pg_database where datname like '%test%'"
 
 
@@ -1516,15 +1517,17 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
     """wts: an already-made list_worktrees() result (None = couldn't list)."""
     if not probe.which("psql"):
         return None                      # Postgres is optional
+    started = _clock()
     out = _psql(probe, "select datname " + _TEST_DB_WHERE, PSQL_NAMES_TIMEOUT)
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
     names = sorted({line.strip() for line in out.splitlines() if line.strip()})
     sized = False
     sizes = {}
-    if names:
+    left = PSQL_BUDGET - (_clock() - started)
+    if names and left >= 1:
         sized_out = _psql(probe, "select datname, pg_database_size(datname) " + _TEST_DB_WHERE,
-                          PSQL_SIZES_TIMEOUT)
+                          left)
         if sized_out is not None:
             sized = True
             for line in sized_out.splitlines():
