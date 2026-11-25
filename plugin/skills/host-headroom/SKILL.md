@@ -5,15 +5,15 @@ description: Use when the user asks to "check the machine", "is there room for a
 
 # host-headroom
 
-Answers one question: is there room for another AI coding agent on this machine? It is read-only.
+Answers one question: is there room for another AI coding agent on this machine? It changes nothing on your system; it only writes its report (when you ask for one) and a small cache file.
 
 ## How to run it
 
 - For the text answer, run `host-headroom`.
-- For a shareable page, run `host-headroom --html <file>`, then open the file or publish it.
+- For a shareable page, run `host-headroom --html <file>`. Open or publish the page only when the user asks, because it lists process names and paths.
 - For machine-readable output, run `host-headroom --json`.
 
-If `host-headroom` is not found, tell the user to install it with `pipx install host-headroom`.
+If `host-headroom` is not found, tell the user to install it with `pipx install git+https://github.com/workingBen/host-headroom`.
 
 ## Reporting
 
@@ -31,4 +31,4 @@ Do not edit their settings for them; show the snippet and let them add it.
 
 ## Worktrunk
 
-`wt headroom install-hook` prints a `pre-remove` hook that refuses to remove a worktree something is still running in. The user pastes it into their Worktrunk config.
+`wt headroom install-hook` prints a `pre-remove.busy` hook that refuses to remove a worktree something is still running in. The user pastes it into their Worktrunk config.
