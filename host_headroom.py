@@ -1252,12 +1252,29 @@ class Worktree:
         return self._measure("log", os.path.join(self.path, "log"))
 
 
+def _is_repo(path):
+    return os.path.isdir(os.path.join(path, ".git"))
+
+
+def _subdirs(path):
+    """Sorted child directories, skipping hidden ones and node_modules."""
+    found = sorted(glob.glob(os.path.join(glob.escape(path), "*")))
+    return [c for c in found if os.path.isdir(c)
+            and os.path.basename(c) != "node_modules"]
+
+
 def _repos(roots):
+    """Repos at root, root/*, or root/*/* (only inside a folder that isn't a repo)."""
     seen = []
     for root in roots:
         root = os.path.expanduser(root)
-        for cand in [root] + sorted(glob.glob(os.path.join(glob.escape(root), "*"))):
-            if os.path.isdir(os.path.join(cand, ".git")) and cand not in seen:
+        cands = [root]
+        for child in _subdirs(root):
+            cands.append(child)
+            if not _is_repo(child):
+                cands.extend(_subdirs(child))
+        for cand in cands:
+            if _is_repo(cand) and cand not in seen:
                 seen.append(cand)
     return seen
 

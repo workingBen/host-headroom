@@ -434,6 +434,13 @@ class Others(TempCase):
         self.assertIn("+2 more", c.why)
         self.assertNotIn("remotion-0 ", c.why)
 
+    def test_repos_search_depth_two(self):
+        for d in ("org/repo", "plain", "plain/sub", "node_modules/x", ".hid/y"):
+            os.makedirs(os.path.join(self.tmp, d, ".git"))
+        self.assertEqual(hh._repos([self.tmp]),
+                         [os.path.join(self.tmp, "org", "repo"),
+                          os.path.join(self.tmp, "plain")])
+
 
 if __name__ == "__main__":
     unittest.main()
