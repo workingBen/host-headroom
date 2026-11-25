@@ -40,5 +40,8 @@ class FixtureProbe(Probe):
     def exists(self, path):
         return os.path.exists(self._fs(path))
 
+    def readlink(self, path):
+        return self.commands.get("links", {}).get(path)
+
     def cpu_count(self):
         return self.commands.get("cpu_count") or super().cpu_count()

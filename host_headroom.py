@@ -39,6 +39,13 @@ class Probe:
     def exists(self, path):
         return os.path.exists(path)
 
+    def readlink(self, path):
+        """Target of a symlink, or None if it cannot be read."""
+        try:
+            return os.readlink(path)
+        except (OSError, ValueError):
+            return None
+
     def cpu_count(self):
         return os.cpu_count() or 1
 
@@ -230,6 +237,141 @@ def read_memory(probe, env):
                    or _kv(probe.read("/sys/fs/cgroup/memory/memory.oom_control"))
                    .get("oom_kill", 0))
     return Memory(total, available, swap_total, swap_used, pressure, oom)
+
+
+# ------------------------------------------------------------ processes
+DEFAULT_AGENT_PATTERNS = {
+    "claude": r"(^|/)claude( |$)",
+    "codex": r"(^|/)codex( |$)",
+    "cursor-agent": r"cursor-agent",
+    "aider": r"(^|/)aider( |$)",
+    "gemini": r"(^|/)gemini( |$)",
+    "opencode": r"(^|/)opencode( |$)",
+}
+DEFAULT_TEST_PATTERNS = [
+    r"bin/rails test", r"rails test:system", r"(^|[ /])bin/ci( |$)",
+    r"pytest", r"(^|[ /])jest( |$)", r"vitest", r"go test", r"cargo test",
+    r"playwright test",
+]
+DEFAULT_SERVER_PATTERNS = [
+    r"rails (s|server)( |$)", r"(^|[ /])puma( |$)", r"next dev",
+    r"(^|[ /])vite( |$)", r"npm run dev", r"astro dev",
+    r"manage\.py runserver", r"uvicorn", r"webpack serve",
+]
+_NOT_AGENTS = ("grep", "egrep", "fgrep", "pgrep", "rg")
+
+
+@dataclasses.dataclass
+class Proc:
+    pid: int
+    ppid: int
+    secs: int               # elapsed seconds
+    rss: int                # bytes
+    cpu: float              # percent of one core
+    cmd: str
+    cwd: "str | None" = None
+
+
+@dataclasses.dataclass
+class Agent:
+    proc: Proc
+    name: str
+    children: list          # descendants, stopping at any nested agent
+    tests: list
+    servers: list
+    memory: int             # bytes: own + all descendants
+    active: bool            # any descendant cpu > 5% or own > 2%
+
+
+def _etime(text):
+    """`[[dd-]hh:]mm:ss` to seconds."""
+    days, _, rest = text.rpartition("-")
+    parts = [int(x) for x in rest.split(":")]
+    if not 2 <= len(parts) <= 3:
+        raise ValueError(text)
+    secs = 0
+    for n in parts:
+        secs = secs * 60 + n
+    return secs + (int(days) * 86400 if days else 0)
+
+
+def _parse_ps_line(line):
+    fields = line.split(None, 5)
+    if len(fields) < 6:
+        return None
+    try:
+        return Proc(int(fields[0]), int(fields[1]), _etime(fields[2]),
+                    int(fields[3]) * 1024, float(fields[4]), fields[5].strip())
+    except ValueError:
+        return None
+
+
+def processes(probe):
+    """Every process, cwd unfilled (see fill_cwd). [] if ps is missing."""
+    out = probe.run(["ps", "-axo", "pid=,ppid=,etime=,rss=,%cpu=,command="])
+    procs = (_parse_ps_line(line) for line in (out or "").splitlines())
+    return [p for p in procs if p]
+
+
+def cwd_of(probe, pid):
+    """Working directory of a process, or None (vanished, no permission)."""
+    if probe.platform == "darwin":
+        out = probe.run(["lsof", "-a", "-d", "cwd", "-Fn", "-p", str(pid)])
+        for line in (out or "").splitlines():
+            if line.startswith("n") and len(line) > 1:
+                return line[1:]
+        return None
+    return probe.readlink("/proc/%d/cwd" % pid)
+
+
+def fill_cwd(probe, proc):
+    """Look up proc.cwd on demand (one lsof per call, so only for agents)."""
+    proc.cwd = cwd_of(probe, proc.pid)
+    return proc.cwd
+
+
+def _is_noise(proc):
+    argv0 = os.path.basename(proc.cmd.split(None, 1)[0]) if proc.cmd else ""
+    return (proc.pid == os.getpid() or argv0 in _NOT_AGENTS
+            or "host_headroom" in proc.cmd or "host-headroom" in proc.cmd)
+
+
+def _match_agent(proc, agent_patterns):
+    if _is_noise(proc):
+        return None
+    for name, pattern in agent_patterns.items():
+        if re.search(pattern, proc.cmd):
+            return name
+    return None
+
+
+def find_agents(procs, agent_patterns, test_patterns,
+                server_patterns=DEFAULT_SERVER_PATTERNS):
+    names = {p.pid: _match_agent(p, agent_patterns) for p in procs}
+    kids = {}
+    for p in procs:
+        kids.setdefault(p.ppid, []).append(p)
+    agents = []
+    for p in procs:
+        if not names[p.pid]:
+            continue
+        found, seen, todo = [], {p.pid}, list(kids.get(p.pid, []))
+        while todo:
+            c = todo.pop()
+            if c.pid in seen or names[c.pid]:   # nested agent: its own Agent
+                continue
+            seen.add(c.pid)
+            found.append(c)
+            todo.extend(kids.get(c.pid, []))
+        found.sort(key=lambda c: c.pid)
+        hit = lambda pats, c: any(re.search(x, c.cmd) for x in pats)
+        agents.append(Agent(
+            p, names[p.pid], found,
+            [c for c in found if hit(test_patterns, c)],
+            [c for c in found if hit(server_patterns, c)],
+            p.rss + sum(c.rss for c in found),
+            p.cpu > 2 or any(c.cpu > 5 for c in found)))
+    return agents
 
 
 # ------------------------------------------------------------------ cli
