@@ -426,44 +426,20 @@ def find_agents(procs, agent_patterns, test_patterns,
 
 
 # ---------------------------------------------------------------- config
-# Config file: $HOST_HEADROOM_CONFIG or ~/.config/host-headroom/config.toml.
-# Every key is optional; with no file everything has a working default.
-#
-#   roots = ["~/code", "~/work"]       # folders scanned for worktrees, logs
-#   port_range = [3000, 9999]          # ports that count as dev servers
-#   disabled = ["chrome_copies"]       # checks to switch off
-#   idle_default = "0.8GB"             # assumed memory for an idle agent
-#   tests_default = "3GB"              # assumed memory for a test run
-#   disk_floor = "15GB"                # free-disk floor (default: 15GB, 5GB
-#   mem_floor_pct = 15                 #   in a container); % memory to keep
-#   test_patterns = ["pytest"]         # replaces the built-in list
-#   server_patterns = ["vite"]         # replaces the built-in list
-#
-#   [agents]                           # name = regex; added to the built-ins
+# $HOST_HEADROOM_CONFIG or ~/.config/host-headroom/config.toml; all optional.
+#   roots = ["~/code"]    port_range = [3000, 9999]    disabled = ["chrome_copies"]
+#   idle_default = "0.8GB"  tests_default = "3GB"  disk_floor = "15GB"  mem_floor_pct = 15
+#   test_patterns = ["pytest"]    # server_patterns likewise; both replace defaults
+#   [agents]                      # name = regex, added to the built-in agents
 #   mytool = '(^|/)mytool( |$)'
-#
-#   [thresholds]                       # stuck_test_secs, server_secs,
-#   server_secs = 21600                #   log_bytes, worktree_stale_days
-#
-#   [[watch]]                          # report on any folder you name
-#   label = "Browser cache"
-#   paths = ["~/.cache/browser/*/cache"]   # globs; ~ is expanded
-#   warn = "600MB"                     # sizes: bytes, or "1.5GB" etc.
-#   red = "2GB"
-#   fix = "rm -rf ~/.cache/browser/*/cache"   # optional; only printed
-#   cmd = ""                           # optional; shown next to the finding
-#
-# Read with tomllib on Python 3.11+, else the small parser below, which
-# understands just what is above: comments, bare keys, "basic" and 'literal'
-# strings, integers, floats, booleans, arrays of those, [table] and
-# [[array.of.tables]].
+#   [thresholds]                  # stuck_test_secs server_secs log_bytes worktree_stale_days
+#   [[watch]]                     # label, paths (globs), warn, red; fix, cmd optional
+#   label = "Cache"  paths = ["~/.cache/x/*"]  warn = "600MB"  red = "2GB"
+# tomllib is used on Python 3.11+, else the small parser below (comments, bare
+# keys, "basic"/'literal' strings, numbers, booleans, arrays, [table], [[array]]).
 DEFAULT_ROOTS = ["~/code", "~/src", "~/projects", "~/Developer"]
-DEFAULT_THRESHOLDS = {
-    "stuck_test_secs": 2 * 3600,
-    "server_secs": 12 * 3600,
-    "log_bytes": 100 * MB,
-    "worktree_stale_days": 7,
-}
+DEFAULT_THRESHOLDS = {"stuck_test_secs": 2 * 3600, "server_secs": 12 * 3600,
+                      "log_bytes": 100 * MB, "worktree_stale_days": 7}
 _TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
              "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
              "server_patterns", "agents", "thresholds", "watch"}
@@ -523,7 +499,10 @@ def disk_floor_for(cfg, env):
 
 
 # -- the TOML subset parser
-_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_BASIC = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_LITERAL = re.compile(r"'([^'\n]*)'")
+_TOKEN = re.compile(r"[^\s,\]#]+")
 _INT = re.compile(r"[+-]?\d+$")
 _FLOAT = re.compile(r"[+-]?\d+\.\d+([eE][+-]?\d+)?$")
 _ESCAPES = {'"': '"', "\\": "\\", "n": "\n"}
@@ -534,174 +513,111 @@ class _Parser:
         self.s = text
         self.i = 0
 
-    def fail(self, msg, pos=None):
-        pos = self.i if pos is None else pos
-        raise ConfigError("line %d: %s" % (self.s.count("\n", 0, pos) + 1, msg))
+    def fail(self, msg):
+        raise ConfigError("line %d: %s" % (self.s.count("\n", 0, self.i) + 1, msg))
 
-    def skip_blank(self, newlines):
-        s = self.s
-        while self.i < len(s):
-            c = s[self.i]
-            if c in " \t\r" or (newlines and c == "\n"):
-                self.i += 1
-            elif c == "#":
-                while self.i < len(s) and s[self.i] != "\n":
-                    self.i += 1
-            else:
-                break
+    def at(self, text):
+        return self.s.startswith(text, self.i)
 
-    def end_of_line(self):
-        self.skip_blank(False)
+    def skip(self, newlines=False):
+        """Skip spaces and comments (and newlines when allowed)."""
+        m = re.compile(r"(?:[ \t\r%s]|#[^\n]*)*" % ("\n" if newlines else "")
+                       ).match(self.s, self.i)
+        self.i = m.end()
+
+    def take(self, rx, what):
+        m = (rx if hasattr(rx, "match") else re.compile(re.escape(rx))
+             ).match(self.s, self.i)
+        if not m:
+            self.fail("expected " + what)
+        self.i = m.end()
+        return m
+
+    def eol(self):
+        self.skip()
         if self.i < len(self.s) and self.s[self.i] != "\n":
             self.fail("unexpected text after value")
 
-    def name(self):
-        parts = []
-        while True:
-            self.skip_blank(False)
-            m = _BARE_KEY.match(self.s, self.i)
-            if not m:
-                self.fail("expected a name")
-            parts.append(m.group())
-            self.i = m.end()
-            self.skip_blank(False)
-            if self.s.startswith(".", self.i):
-                self.i += 1
-            else:
-                return parts
-
     def value(self):
         s = self.s
-        c = s[self.i] if self.i < len(s) else ""
-        if c == '"':
-            return self.basic_string()
-        if c == "'":
-            end = s.find("'", self.i + 1)
-            nl = s.find("\n", self.i)
-            if end < 0 or (0 <= nl < end):
-                self.fail("unterminated string")
-            out = s[self.i + 1:end]
-            self.i = end + 1
-            return out
-        if c == "[":
+        if self.at("["):
             return self.array()
-        m = re.compile(r"[^\s,\]#]+").match(s, self.i)
-        if not m:
-            self.fail("expected a value")
-        tok = m.group()
-        if tok == "true" or tok == "false":
+        for rx, esc in ((_BASIC, True), (_LITERAL, False)):
+            m = rx.match(s, self.i)
+            if m:
+                self.i = m.end()
+                return (re.sub(r"\\(.?)", self.unescape, m.group(1))
+                        if esc else m.group(1))
+        m = _TOKEN.match(s, self.i)
+        tok = m.group() if m else ""
+        if tok in ("true", "false"):
             out = tok == "true"
         elif _INT.match(tok):
             out = int(tok)
         elif _FLOAT.match(tok):
             out = float(tok)
         else:
-            self.fail("unsupported value %r" % tok)
+            self.fail("unsupported value %r" % tok if tok else "expected a value")
         self.i = m.end()
         return out
 
-    def basic_string(self):
-        s = self.s
-        if s.startswith('"""', self.i):
-            self.fail("multi-line strings are not supported")
-        j = self.i + 1
-        out = []
-        while True:
-            if j >= len(s) or s[j] == "\n":
-                self.fail("unterminated string")
-            c = s[j]
-            if c == '"':
-                break
-            if c == "\\":
-                j += 1
-                esc = s[j] if j < len(s) else ""
-                if esc not in _ESCAPES:
-                    self.fail("unsupported escape \\%s" % esc, j)
-                out.append(_ESCAPES[esc])
-            else:
-                out.append(c)
-            j += 1
-        self.i = j + 1
-        return "".join(out)
+    def unescape(self, m):
+        if m.group(1) not in _ESCAPES:
+            self.fail("unsupported escape")
+        return _ESCAPES[m.group(1)]
 
     def array(self):
         self.i += 1
         items = []
         while True:
-            self.skip_blank(True)
-            if self.i >= len(self.s):
-                self.fail("unterminated array")
-            if self.s[self.i] == "]":
+            self.skip(True)
+            if self.at("]"):
                 self.i += 1
                 return items
-            if self.s[self.i] == "[":
+            if self.i >= len(self.s):
+                self.fail("unterminated array")
+            if self.at("["):
                 self.fail("nested arrays are not supported")
             items.append(self.value())
-            self.skip_blank(True)
-            if self.s.startswith(",", self.i):
+            self.skip(True)
+            if self.at(","):
                 self.i += 1
-            elif not self.s.startswith("]", self.i):
+            elif not self.at("]"):
                 self.fail("expected , or ] in array")
 
-    def table(self, root, names, is_array):
-        node = root
-        for k in names[:-1]:
-            node = node.setdefault(k, {})
-            if isinstance(node, list):
-                node = node[-1]
-            if not isinstance(node, dict):
-                self.fail("%s is not a table" % k)
-        last = names[-1]
-        if is_array:
-            lst = node.setdefault(last, [])
-            if not isinstance(lst, list):
-                self.fail("%s is not an array of tables" % last)
-            lst.append({})
-            return lst[-1]
-        if last in node:
-            self.fail("table [%s] defined twice" % last)
-        node[last] = {}
-        return node[last]
-
     def parse(self):
-        root = {}
-        cur = root
-        s = self.s
+        root = cur = {}
         while True:
-            self.skip_blank(True)
-            if self.i >= len(s):
+            self.skip(True)
+            if self.i >= len(self.s):
                 return root
-            if s.startswith("[[", self.i):
-                self.i += 2
-                names = self.name()
-                if not s.startswith("]]", self.i):
-                    self.fail("expected ]]")
-                self.i += 2
-                self.end_of_line()
-                cur = self.table(root, names, True)
-            elif s[self.i] == "[":
-                self.i += 1
-                names = self.name()
-                if not s.startswith("]", self.i):
-                    self.fail("expected ]")
-                self.i += 1
-                self.end_of_line()
-                cur = self.table(root, names, False)
+            is_array = self.at("[[")
+            if self.at("["):
+                self.take("[[" if is_array else "[", "[")
+                self.skip()
+                name = self.take(_KEY, "a table name").group()
+                self.skip()
+                self.take("]]" if is_array else "]", "]")
+                self.eol()
+                if is_array:
+                    lst = root.setdefault(name, [])
+                    if not isinstance(lst, list):
+                        self.fail("%s is not an array of tables" % name)
+                    cur = {}
+                    lst.append(cur)
+                elif name in root:
+                    self.fail("table [%s] defined twice" % name)
+                else:
+                    cur = root[name] = {}
             else:
-                m = _BARE_KEY.match(s, self.i)
-                if not m:
-                    self.fail("expected a key")
-                self.i = m.end()
-                self.skip_blank(False)
-                if not s.startswith("=", self.i):
-                    self.fail("expected = after key %r" % m.group())
-                self.i += 1
-                self.skip_blank(False)
-                key_pos = self.i
-                if m.group() in cur:
-                    self.fail("key %r defined twice" % m.group(), key_pos)
-                cur[m.group()] = self.value()
-                self.end_of_line()
+                key = self.take(_KEY, "a key").group()
+                self.skip()
+                self.take("=", "=")
+                self.skip()
+                if key in cur:
+                    self.fail("key %r defined twice" % key)
+                cur[key] = self.value()
+                self.eol()
 
 
 def parse_toml_subset(text):
@@ -714,10 +630,13 @@ def _expect(cond, key, what):
         raise ConfigError("%s: expected %s" % (key, what))
 
 
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def _str_list(value, key):
-    _expect(isinstance(value, list)
-            and all(isinstance(x, str) for x in value), key,
-            "a list of strings")
+    _expect(isinstance(value, list) and all(isinstance(x, str) for x in value),
+            key, "a list of strings")
     return list(value)
 
 
@@ -731,12 +650,6 @@ def _regexes(value, key):
     return out
 
 
-def _int_value(value, key):
-    _expect(isinstance(value, int) and not isinstance(value, bool), key,
-            "an integer")
-    return value
-
-
 def _watch(raw, n):
     where = "watch #%d" % n
     _expect(isinstance(raw, dict), where, "a table")
@@ -746,17 +659,21 @@ def _watch(raw, n):
     for k in ("label", "paths", "warn", "red"):
         if k not in raw:
             raise ConfigError("%s: missing %r" % (where, k))
-    _expect(isinstance(raw["label"], str), where + " label", "a string")
-    paths = raw["paths"]
-    if isinstance(paths, str):
-        paths = [paths]
-    paths = _str_list(paths, where + " paths")
-    for k in ("fix", "cmd"):
+    for k in ("label", "fix", "cmd"):
         _expect(isinstance(raw.get(k, ""), str), where + " " + k, "a string")
+    paths = raw["paths"]
+    paths = _str_list([paths] if isinstance(paths, str) else paths,
+                      where + " paths")
     return Watch(raw["label"], [os.path.expanduser(p) for p in paths],
                  parse_size(raw["warn"], where + " warn"),
                  parse_size(raw["red"], where + " red"),
                  raw.get("fix", ""), raw.get("cmd", ""))
+
+
+def _table(data, key):
+    raw = data.get(key, {})
+    _expect(isinstance(raw, dict), key, "a table")
+    return raw
 
 
 def _build(data):
@@ -766,62 +683,57 @@ def _build(data):
     if "roots" in data:
         roots = [os.path.expanduser(r) for r in _str_list(data["roots"], "roots")]
     else:
-        roots = [r for r in (os.path.expanduser(p) for p in DEFAULT_ROOTS)
+        roots = [r for r in map(os.path.expanduser, DEFAULT_ROOTS)
                  if os.path.isdir(r)]
     port = data.get("port_range", [3000, 9999])
     _expect(isinstance(port, list) and len(port) == 2
-            and all(isinstance(p, int) and not isinstance(p, bool)
-                    for p in port) and 0 < port[0] <= port[1] <= 65535,
+            and all(_is_int(p) for p in port) and 0 < port[0] <= port[1] <= 65535,
             "port_range", "[low, high] with 1 <= low <= high <= 65535")
     thresholds = dict(DEFAULT_THRESHOLDS)
-    raw_th = data.get("thresholds", {})
-    _expect(isinstance(raw_th, dict), "thresholds", "a table")
-    for k, v in raw_th.items():
+    for k, v in _table(data, "thresholds").items():
         if k not in DEFAULT_THRESHOLDS:
             raise ConfigError("thresholds: unknown key %r" % k)
-        thresholds[k] = (parse_size(v, "thresholds.log_bytes")
-                         if k == "log_bytes" else _int_value(v, "thresholds." + k))
+        _expect(_is_int(v) or k == "log_bytes", "thresholds." + k, "an integer")
+        thresholds[k] = parse_size(v, "thresholds.log_bytes") if k == "log_bytes" else v
     agents = dict(DEFAULT_AGENT_PATTERNS)
-    raw_agents = data.get("agents", {})
-    _expect(isinstance(raw_agents, dict), "agents", "a table")
-    for name, rx in raw_agents.items():
+    for name, rx in _table(data, "agents").items():
         agents[name] = _regexes([rx] if isinstance(rx, str) else rx,
                                 "agents." + name)[0]
-    pct = _int_value(data.get("mem_floor_pct", 15), "mem_floor_pct")
-    _expect(0 <= pct <= 100, "mem_floor_pct", "a percentage from 0 to 100")
+    pct = data.get("mem_floor_pct", 15)
+    _expect(_is_int(pct) and 0 <= pct <= 100, "mem_floor_pct",
+            "a percentage from 0 to 100")
     raw_watch = data.get("watch", [])
     _expect(isinstance(raw_watch, list), "watch", "[[watch]] tables")
+    patterns = {}
+    for key, default in (("test_patterns", DEFAULT_TEST_PATTERNS),
+                         ("server_patterns", DEFAULT_SERVER_PATTERNS)):
+        patterns[key] = (_regexes(data[key], key) if key in data
+                         else list(default))
     return Config(
-        roots=roots,
-        agent_patterns=agents,
-        test_patterns=(_regexes(data["test_patterns"], "test_patterns")
-                       if "test_patterns" in data
-                       else list(DEFAULT_TEST_PATTERNS)),
-        server_patterns=(_regexes(data["server_patterns"], "server_patterns")
-                         if "server_patterns" in data
-                         else list(DEFAULT_SERVER_PATTERNS)),
-        port_range=(port[0], port[1]),
-        thresholds=thresholds,
+        roots=roots, agent_patterns=agents,
+        test_patterns=patterns["test_patterns"],
+        server_patterns=patterns["server_patterns"],
+        port_range=(port[0], port[1]), thresholds=thresholds,
         disabled=set(_str_list(data.get("disabled", []), "disabled")),
         watches=[_watch(w, n + 1) for n, w in enumerate(raw_watch)],
-        idle_default=parse_size(data.get("idle_default", "0.8GB"),
-                                "idle_default"),
-        tests_default=parse_size(data.get("tests_default", "3GB"),
-                                 "tests_default"),
+        idle_default=parse_size(data.get("idle_default", "0.8GB"), "idle_default"),
+        tests_default=parse_size(data.get("tests_default", "3GB"), "tests_default"),
         disk_floor=(parse_size(data["disk_floor"], "disk_floor")
                     if "disk_floor" in data else None),
         mem_floor_pct=pct)
 
 
 def load_config(path=None):
-    """Defaults when there is no file; ConfigError when the file is bad."""
-    if path is None:
-        path = os.environ.get("HOST_HEADROOM_CONFIG") or os.path.expanduser(
-            "~/.config/host-headroom/config.toml")
+    """Defaults when the default file is absent; ConfigError when a named
+    file (argument or $HOST_HEADROOM_CONFIG) is missing or bad."""
+    explicit = path or os.environ.get("HOST_HEADROOM_CONFIG")
+    path = explicit or os.path.expanduser("~/.config/host-headroom/config.toml")
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except FileNotFoundError:
+        if explicit:
+            raise ConfigError("%s: config file not found" % path)
         return _build({})
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigError("%s: cannot read (%s)" % (path, e))
@@ -831,9 +743,7 @@ def load_config(path=None):
         tomllib = None
     try:
         data = tomllib.loads(text) if tomllib else parse_toml_subset(text)
-    except ConfigError as e:
-        raise ConfigError("%s: %s" % (path, e))
-    except ValueError as e:  # tomllib.TOMLDecodeError
+    except ValueError as e:  # ConfigError and tomllib.TOMLDecodeError
         raise ConfigError("%s: %s" % (path, e))
     return _build(data)
 

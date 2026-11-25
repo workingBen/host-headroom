@@ -55,9 +55,41 @@ def write(text):
     return p
 
 
+def default_config():
+    """load_config(None) with no env var and an empty HOME: the default path."""
+    saved = {k: os.environ.get(k) for k in ("HOME", "HOST_HEADROOM_CONFIG")}
+    os.environ["HOME"] = tempfile.mkdtemp()
+    os.environ.pop("HOST_HEADROOM_CONFIG", None)
+    try:
+        return load_config(None)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 class TestConfig(unittest.TestCase):
+    def test_named_missing_file_is_an_error(self):
+        gone = os.path.join(tempfile.mkdtemp(), "typo.toml")
+        with self.assertRaises(ConfigError) as cm:
+            load_config(gone)
+        self.assertIn("not found", str(cm.exception))
+        old = os.environ.get("HOST_HEADROOM_CONFIG")
+        os.environ["HOST_HEADROOM_CONFIG"] = gone
+        try:
+            with self.assertRaises(ConfigError) as cm:
+                load_config(None)
+            self.assertIn("not found", str(cm.exception))
+        finally:
+            if old is None:
+                del os.environ["HOST_HEADROOM_CONFIG"]
+            else:
+                os.environ["HOST_HEADROOM_CONFIG"] = old
+
     def test_defaults_without_file(self):
-        cfg = load_config(os.path.join(tempfile.mkdtemp(), "missing.toml"))
+        cfg = default_config()
         self.assertIsInstance(cfg, Config)
         self.assertEqual(cfg.port_range, (3000, 9999))
         self.assertEqual(cfg.idle_default, int(0.8 * GB))
@@ -88,7 +120,7 @@ class TestConfig(unittest.TestCase):
                 os.environ["HOST_HEADROOM_CONFIG"] = old
 
     def test_disk_floor_for(self):
-        cfg = load_config(os.path.join(tempfile.mkdtemp(), "nope"))
+        cfg = default_config()
         mk = lambda k: Env(k, "x", GB, GB, 1)
         self.assertEqual(disk_floor_for(cfg, mk("macos")), 15 * GB)
         self.assertEqual(disk_floor_for(cfg, mk("linux")), 15 * GB)
