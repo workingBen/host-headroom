@@ -748,6 +748,208 @@ def load_config(path=None):
     return _build(data)
 
 
+# --------------------------------------------------------------- checks
+@dataclasses.dataclass
+class Check:
+    id: str
+    name: str
+    group: str               # "now" | "disk"
+    status: str              # "ok" | "warn" | "red" | "unknown"
+    value: str
+    why: str
+    fix: str = ""            # human sentence(s); one line per thing to stop
+    cmd: str = ""            # printed for the user to run; never run here
+    frees: int = 0           # bytes the fix would free
+    frees_kind: str = ""     # "memory" | "disk"
+
+
+def _gb1(n):
+    return "%.1f" % (n / GB)
+
+
+def _gb0(n):
+    return ("%d" % round(n / GB)) if abs(n / GB - round(n / GB)) < 0.05 else _gb1(n)
+
+
+def _unknown(cid, name, what, group="now"):
+    return Check(cid, name, group, "unknown", "unknown",
+                 "couldn't check: " + what)
+
+
+def check_memory(mem, env):
+    if mem.available is None:
+        return _unknown("memory", "Memory", "memory")
+    pct = 100.0 * mem.available / mem.total if mem.total else 0.0
+    swap = 100.0 * mem.swap_used / mem.swap_total if mem.swap_total else 0.0
+    value = "%s GB free of %s GB" % (_gb1(mem.available), _gb0(mem.total))
+    if mem.swap_total:
+        value += " · swap %s/%s GB" % (_gb1(mem.swap_used), _gb1(mem.swap_total))
+    if pct < 15 or swap > 90:
+        status, why = "red", "%d%% of memory is available; a new agent could push the machine into swap" % pct
+    elif pct < 40 or swap > 50:
+        status, why = "warn", "%d%% of memory is available; room is getting tight" % pct
+    else:
+        status, why = "ok", "%d%% of memory is available" % pct
+    return Check("memory", "Memory", "now", status, value, why)
+
+
+def _where(probe, proc):
+    cwd = fill_cwd(probe, proc) if probe is not None else proc.cwd
+    return " in %s" % cwd if cwd else ""
+
+
+def _age(secs):
+    return "%dh" % (secs // 3600) if secs >= 3600 else "%dm" % (secs // 60)
+
+
+def check_stuck_tests(procs, cfg, probe=None):
+    limit = cfg.thresholds["stuck_test_secs"]
+    stuck = [r for r in test_runs(procs, cfg.test_patterns) if r.secs > limit]
+    if not stuck:
+        return Check("stuck_tests", "Stuck test runs", "now", "ok", "none",
+                     "no test run has been going over %s" % _age(limit))
+    lines = ["Stop `%s` (pid %d)%s, running %s, holding %s GB" % (
+        r.root.cmd[:60], r.root.pid, _where(probe, r.root), _age(r.secs),
+        _gb1(r.memory)) for r in stuck]
+    return Check("stuck_tests", "Stuck test runs", "now", "red",
+                 "%d stuck" % len(stuck),
+                 "a test run has been going over %s, so it is probably hung" % _age(limit),
+                 "\n".join(lines), "; ".join("kill %d" % r.root.pid for r in stuck),
+                 sum(r.memory for r in stuck), "memory")
+
+
+def check_suites_at_once(procs, env, cfg):
+    runs = test_runs(procs, cfg.test_patterns)
+    value = "%d running" % len(runs)
+    if len(runs) <= 1 or env.mem_total > 16 * GB:
+        return Check("suites_at_once", "Test suites at once", "now", "ok", value,
+                     "no memory pressure from parallel suites")
+    runs.sort(key=lambda r: r.memory, reverse=True)
+    rest = runs[1:]
+    return Check("suites_at_once", "Test suites at once", "now", "red", value,
+                 "%d full suites at once on a %s GB machine" % (
+                     len(runs), _gb0(env.mem_total)),
+                 "Run one suite at a time; stop " + ", ".join(
+                     "`%s` (pid %d)" % (r.root.cmd[:40], r.root.pid) for r in rest),
+                 "; ".join("kill %d" % r.root.pid for r in rest),
+                 sum(r.memory for r in rest), "memory")
+
+
+def _listeners(probe):
+    """{pid: [ports]} of TCP listeners, or None when lsof/ss cannot be read."""
+    found = {}
+    if probe.platform == "darwin":
+        out = probe.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"])
+        if out is None:
+            return None
+        pid = None
+        for line in out.splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                pid = int(line[1:])
+            elif line.startswith("n") and pid is not None:
+                port = line.rpartition(":")[2]
+                if port.isdigit():
+                    found.setdefault(pid, set()).add(int(port))
+    else:
+        out = probe.run(["ss", "-ltnpH"])
+        if out is None:
+            return None
+        for line in out.splitlines():
+            cols = line.split()
+            if len(cols) < 4 or not cols[3].rpartition(":")[2].isdigit():
+                continue
+            for pid in re.findall(r"pid=(\d+)", line):
+                found.setdefault(int(pid), set()).add(int(cols[3].rpartition(":")[2]))
+    return found
+
+
+def check_servers(probe, procs, cfg):
+    tool = "lsof" if probe.platform == "darwin" else "ss"
+    listeners = _listeners(probe)
+    if listeners is None:
+        return _unknown("servers", "Dev servers left running", tool)
+    lo, hi = cfg.port_range
+    limit = cfg.thresholds["server_secs"]
+    by_pid = {p.pid: p for p in procs}
+    old, count = [], 0
+    for pid in sorted(listeners):
+        ports = sorted(x for x in listeners[pid] if lo <= x <= hi)
+        if not ports:
+            continue
+        count += 1
+        p = by_pid.get(pid)
+        if p is not None and p.secs > limit:
+            old.append((p, ports))
+    value = "%d listening" % count
+    if not old:
+        return Check("servers", "Dev servers left running", "now", "ok", value,
+                     "nothing in ports %d-%d has been up over %s" % (lo, hi, _age(limit)))
+    lines = ["Stop `%s` (pid %d)%s on port %s, up %s, holding %s GB" % (
+        p.cmd[:40], p.pid, _where(probe, p), ", ".join(map(str, ports)),
+        _age(p.secs), _gb1(p.rss)) for p, ports in old]
+    return Check("servers", "Dev servers left running", "now", "warn", value,
+                 "a server has been up over %s, likely forgotten" % _age(limit),
+                 "\n".join(lines), "; ".join("kill %d" % p.pid for p, _ in old),
+                 sum(p.rss for p, _ in old), "memory")
+
+
+def check_orphans(procs, agents, cfg):
+    by_pid = {p.pid: p for p in procs}
+    kids = {}
+    for p in procs:
+        kids.setdefault(p.ppid, []).append(p)
+    agent_pids = {a.proc.pid for a in agents}
+
+    def orphaned(p):
+        """True when no agent is above p and the chain reached ppid 1."""
+        seen, up, reparented = {p.pid}, p, False
+        while up is not None:
+            if up.pid in agent_pids and up is not p:
+                return False
+            reparented = reparented or up.ppid == 1
+            up = by_pid.get(up.ppid)
+            if up is not None and up.pid in seen:
+                break
+            if up is not None:
+                seen.add(up.pid)
+        return reparented
+
+    def subtree(p):
+        seen, todo, total = set(), [p], 0
+        while todo:
+            c = todo.pop()
+            if c.pid not in seen:
+                seen.add(c.pid)
+                total += c.rss
+                todo.extend(kids.get(c.pid, []))
+        return total, seen
+
+    roots, covered = [], set()
+    for run in test_runs(procs, cfg.test_patterns):
+        covered.update(c.pid for c in run.procs)
+        if orphaned(run.root):
+            roots.append((run.root, run.memory, "test run"))
+    hit = lambda c: any(re.search(x, c.cmd) for x in cfg.server_patterns)
+    for p in procs:
+        if p.pid in covered or _is_noise(p) or not hit(p):
+            continue
+        up = by_pid.get(p.ppid)
+        if up is not None and hit(up) and not _is_noise(up):
+            continue                      # folded into the outer server
+        if orphaned(p):
+            roots.append((p, subtree(p)[0], "server"))
+    if not roots:
+        return Check("orphans", "Orphaned processes", "now", "ok", "none",
+                     "every test run and server still has its agent")
+    lines = ["Stop %s `%s` (pid %d), its agent is gone, holding %s GB" % (
+        kind, p.cmd[:40], p.pid, _gb1(mem)) for p, mem, kind in roots]
+    return Check("orphans", "Orphaned processes", "now", "warn",
+                 "%d left behind" % len(roots),
+                 "work was left running after its agent exited",
+                 "\n".join(lines), "; ".join("kill %d" % p.pid for p, _, _ in roots),
+                 sum(m for _, m, _ in roots), "memory")
+
+
 # ------------------------------------------------------------------ cli
 def main(argv=None):
     return 0  # placeholder; Task 8 replaces it

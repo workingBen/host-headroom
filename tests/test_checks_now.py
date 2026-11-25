@@ -1,0 +1,169 @@
+import unittest
+
+from host_headroom import (GB, Agent, Check, Env, Memory, Probe, Proc,
+                           check_memory, check_orphans, check_servers,
+                           check_stuck_tests, check_suites_at_once,
+                           find_agents)
+
+
+def cfg():
+    import host_headroom
+    return host_headroom._build({"roots": []})
+
+
+def proc(pid, ppid, cmd, secs=60, rss=GB, cwd=None):
+    return Proc(pid, ppid, secs, rss, 1.0, cmd, cwd)
+
+
+def env(total_gb):
+    return Env("linux", "Linux", total_gb * GB, total_gb * GB, 4)
+
+
+class FakeProbe(Probe):
+    def __init__(self, platform, commands=None, cwds=None):
+        self.platform = platform
+        self.commands = commands or {}
+        self.cwds = cwds or {}
+
+    def run(self, cmd, timeout=5):
+        if cmd[:2] == ["lsof", "-a"]:
+            pid = int(cmd[-1])
+            c = self.cwds.get(pid)
+            return "p%d\nfcwd\nn%s\n" % (pid, c) if c else None
+        return self.commands.get(" ".join(cmd))
+
+    def readlink(self, path):
+        return self.cwds.get(int(path.split("/")[2]))
+
+
+class MemoryCheck(unittest.TestCase):
+    def mem(self, avail, swap_used=0, swap_total=2 * GB):
+        return Memory(8 * GB, avail, swap_total, swap_used, None, 0)
+
+    def test_ok_with_value(self):
+        c = check_memory(self.mem(int(4.5 * GB)), env(8))
+        self.assertEqual((c.id, c.group, c.status), ("memory", "now", "ok"))
+        c = check_memory(self.mem(int(2.1 * GB), GB), env(8))
+        self.assertEqual(c.value, "2.1 GB free of 8 GB · swap 1.0/2.0 GB")
+
+    def test_warn_and_red(self):
+        self.assertEqual(check_memory(self.mem(2 * GB), env(8)).status, "warn")
+        self.assertEqual(check_memory(self.mem(GB), env(8)).status, "red")
+        self.assertEqual(check_memory(self.mem(5 * GB, int(1.9 * GB)), env(8)).status, "red")
+        self.assertEqual(check_memory(self.mem(5 * GB, int(1.2 * GB)), env(8)).status, "warn")
+
+    def test_unreadable_is_unknown(self):
+        c = check_memory(self.mem(None), env(8))
+        self.assertEqual(c.status, "unknown")
+        self.assertEqual(c.why, "couldn't check: memory")
+
+
+class StuckTests(unittest.TestCase):
+    def test_stuck_run_red_with_kill_cmd(self):
+        procs = [proc(10, 1, "bin/rails test", secs=8000, rss=GB),
+                 proc(11, 10, "ruby worker", secs=8000, rss=GB // 2)]
+        c = check_stuck_tests(procs, cfg(), FakeProbe("linux", cwds={10: "/work/app"}))
+        self.assertEqual((c.id, c.status), ("stuck_tests", "red"))
+        self.assertEqual(c.cmd, "kill 10")
+        self.assertEqual(c.frees, GB + GB // 2)
+        self.assertEqual(c.frees_kind, "memory")
+        self.assertIn("/work/app", c.fix)
+
+    def test_several_join(self):
+        procs = [proc(10, 1, "pytest", secs=9000), proc(20, 1, "cargo test", secs=9000)]
+        c = check_stuck_tests(procs, cfg(), FakeProbe("linux"))
+        self.assertEqual(c.cmd, "kill 10; kill 20")
+        self.assertEqual(c.frees, 2 * GB)
+
+    def test_young_run_ok(self):
+        c = check_stuck_tests([proc(10, 1, "pytest", secs=600)], cfg(), FakeProbe("linux"))
+        self.assertEqual(c.status, "ok")
+
+
+class Suites(unittest.TestCase):
+    procs = [proc(10, 1, "pytest", rss=2 * GB), proc(20, 1, "bin/rails test", rss=GB)]
+
+    def test_two_suites_on_8gb_red(self):
+        c = check_suites_at_once(self.procs, env(8), cfg())
+        self.assertEqual(c.status, "red")
+        self.assertEqual(c.frees, GB)
+        self.assertEqual(c.frees_kind, "memory")
+
+    def test_two_suites_on_64gb_ok(self):
+        self.assertEqual(check_suites_at_once(self.procs, env(64), cfg()).status, "ok")
+
+    def test_one_run_many_processes_is_one(self):
+        procs = [proc(10, 1, "bin/ci"), proc(11, 10, "bin/rails test"),
+                 proc(12, 11, "bin/rails test worker")]
+        self.assertEqual(check_suites_at_once(procs, env(8), cfg()).status, "ok")
+
+
+LSOF = "p100\nfcwd\nn*:3000\np200\nn127.0.0.1:4000\nn[::1]:4000\n"
+SS = ('LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:(("ruby",pid=100,fd=10))\n'
+      'LISTEN 0 4096 [::]:22 [::]:* \n')
+
+
+class Servers(unittest.TestCase):
+    def test_server_older_than_12h_names_folder_and_port(self):
+        procs = [proc(100, 1, "rails server", secs=50000, rss=GB // 2),
+                 proc(200, 1, "puma", secs=100)]
+        probe = FakeProbe("darwin", {"lsof -nP -iTCP -sTCP:LISTEN -Fpn": LSOF},
+                          {100: "/work/app"})
+        c = check_servers(probe, procs, cfg())
+        self.assertEqual((c.id, c.status), ("servers", "warn"))
+        self.assertIn("/work/app", c.fix + c.why)
+        self.assertIn("3000", c.fix + c.why)
+        self.assertEqual(c.cmd, "kill 100")
+        self.assertEqual(c.frees, GB // 2)
+        self.assertEqual(c.frees_kind, "memory")
+
+    def test_linux_ss(self):
+        procs = [proc(100, 1, "rails server", secs=50000)]
+        probe = FakeProbe("linux", {"ss -ltnpH": SS}, {100: "/work/app"})
+        c = check_servers(probe, procs, cfg())
+        self.assertEqual(c.status, "warn")
+        self.assertIn("3000", c.fix)
+
+    def test_young_server_ok(self):
+        procs = [proc(100, 1, "rails server", secs=100)]
+        probe = FakeProbe("linux", {"ss -ltnpH": SS})
+        self.assertEqual(check_servers(probe, procs, cfg()).status, "ok")
+
+    def test_missing_tool_is_unknown_not_ok(self):
+        c = check_servers(FakeProbe("darwin"), [], cfg())
+        self.assertEqual(c.status, "unknown")
+        self.assertIn("couldn't check: lsof", c.why)
+        c = check_servers(FakeProbe("linux"), [], cfg())
+        self.assertIn("couldn't check: ss", c.why)
+
+
+class Orphans(unittest.TestCase):
+    def agents(self, procs):
+        c = cfg()
+        return find_agents(procs, c.agent_patterns, c.test_patterns)
+
+    def test_orphan_test_run_whose_agent_exited(self):
+        procs = [proc(10, 1, "pytest", rss=GB), proc(11, 10, "python w", rss=GB)]
+        c = check_orphans(procs, self.agents(procs), cfg())
+        self.assertEqual((c.id, c.status), ("orphans", "warn"))
+        self.assertEqual(c.cmd, "kill 10")
+        self.assertEqual(c.frees, 2 * GB)
+
+    def test_orphan_server(self):
+        procs = [proc(10, 1, "next dev")]
+        self.assertEqual(check_orphans(procs, [], cfg()).cmd, "kill 10")
+
+    def test_live_agent_is_never_orphan(self):
+        procs = [proc(5, 1, "claude"), proc(10, 5, "pytest"),
+                 proc(12, 5, "sh"), proc(13, 12, "next dev")]
+        c = check_orphans(procs, self.agents(procs), cfg())
+        self.assertEqual(c.status, "ok")
+
+    def test_not_orphan_when_parent_alive_non_agent(self):
+        procs = [proc(4, 3, "zsh"), proc(3, 2, "term"), proc(2, 100, "x"),
+                 proc(10, 4, "pytest")]
+        self.assertEqual(check_orphans(procs, [], cfg()).status, "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
