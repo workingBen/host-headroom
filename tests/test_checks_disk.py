@@ -99,7 +99,7 @@ class Watches(TempCase):
 
 def git(*args, cwd=None):
     env_ = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
-    subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com",
+    subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@users.noreply.github.com",
                     "-c", "commit.gpgsign=false"] + list(args), cwd=cwd, env=env_,
                    check=True, capture_output=True)
 

@@ -1,0 +1,27 @@
+# Runs only on request (Actions tab -> Run workflow). No push or pull_request
+# triggers on purpose: Actions minutes are a budget. Run tests locally first.
+name: ci
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Privacy scan (generic checks only; the private-terms list is not in CI)
+        run: scripts/privacy_scan.sh --generic-only
