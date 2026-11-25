@@ -544,6 +544,28 @@ class Others(TempCase):
         os.symlink(self.tmp, os.path.join(self.tmp, "link"))
         self.assertEqual(hh._repos([self.tmp]), [os.path.join(self.tmp, "repo")])
 
+    def test_leftovers_skip_symlinks_and_dedupe_parents(self):
+        class _Mac(Probe):
+            platform = "darwin"
+        real = os.path.join(self.tmp, "real")
+        write(os.path.join(real, "remotion-a", "f"), 10)
+        write(os.path.join(self.tmp, "elsewhere", "big", "f"), 10)
+        os.symlink(os.path.join(self.tmp, "elsewhere", "big"), os.path.join(real, "remotion-x"))
+        link = os.path.join(self.tmp, "link")
+        os.symlink(real, link)
+        with mock.patch.dict(os.environ, {"TMPDIR": link, "HOME": self.tmp}), \
+                mock.patch.object(hh, "_glob_mine",
+                                  return_value=[os.path.join(real, "remotion-a")]):
+            c = check_leftovers(_Mac())
+        self.assertIn("1 Remotion render folders", c.why)
+        self.assertNotIn("remotion-x", c.why)
+        with mock.patch.dict(os.environ, {"TMPDIR": link, "HOME": self.tmp}), \
+                mock.patch.object(hh, "_glob_mine",
+                                  return_value=[os.path.join(real, "remotion-a")]), \
+                mock.patch.object(hh, "size_of", return_value=(GB, False)):
+            c = check_leftovers(_Mac())
+        self.assertEqual(c.cmd, "rm -rf " + os.path.join(real, "remotion-a"))
+
     def test_leftovers_sizes_each_folder_once(self):
         class _Linux(Probe):
             platform = "linux"

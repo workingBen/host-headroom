@@ -1582,7 +1582,9 @@ def check_leftovers(probe):
     paths = glob.glob(os.path.join(glob.escape(tmp), "remotion-*"))
     if probe.platform == "darwin":
         paths += _glob_mine("/private/var/folders/*/*/T/remotion-*")
-    paths = sorted({os.path.realpath(p) for p in paths})
+    # Never follow the entry itself: skip symlinks, resolve only the parent folder.
+    paths = sorted({os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
+                    for p in paths if not os.path.islink(p)})
     sized, partial = [], False
     for p in paths:
         n, part = size_of([p])
