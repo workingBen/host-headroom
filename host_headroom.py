@@ -2068,8 +2068,10 @@ _CG_BIN = re.compile(r"(?:Google Chrome|Chromium)\.app/Contents/MacOS")
 _CG_BIN_HEAD = re.compile(
     r"""(?:^|&&|\|\||[;|\n(])\s*["']?/[^"'\n]*(?:Google Chrome|Chromium)\.app/Contents/MacOS""")
 _CG_SCRIPT = re.compile(r"\.(?:c|m)?js$|\.ts$|\.py$|\.sh$|\.rb$")
-# Scripts that load a launcher which already passes the flag.
-_CG_SAFE_HELPERS = ("review_page/launch.cjs", "proofs/shared/review_page")
+# Local files a script loads (`require('./launch.cjs')`, `import ... from '../x.mjs'`);
+# one that passes the flag makes the script's launch flagged. One level deep only.
+_CG_LOCAL_IMPORT = re.compile(
+    r"""(?:require|import|from)\s*\(?\s*['"](\.\.?/[^'"\n]+?\.(?:c|m)?js|\.\.?/[^'"\n]+?\.(?:ts|py))['"]""")
 _CG_INTERPRETERS = {"node", "python", "python3", "bash", "sh", "zsh", "ruby", "bun", "deno",
                     "tsx", "ts-node"}
 # Commands that only read or mention text; a Chrome pattern in their arguments is no launch.
@@ -2120,8 +2122,23 @@ def _cg_script_files(cmd, cwd):
     return found
 
 
+def _cg_helpers_flagged(text, script):
+    """True if a local file the script loads passes the flag."""
+    base = os.path.dirname(script)
+    for rel in _CG_LOCAL_IMPORT.findall(text):
+        p = os.path.normpath(os.path.join(base, rel))
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) < 2_000_000:
+                with open(p, errors="replace") as f:
+                    if CHROME_FLAG in f.read():
+                        return True
+        except OSError:
+            pass
+    return False
+
+
 def _cg_offends(text, is_command=False):
-    if CHROME_FLAG in text or any(h in text for h in _CG_SAFE_HELPERS):
+    if CHROME_FLAG in text:
         return False
     if _CG_LIBRARY.search(text) and _CG_LAUNCH.search(text):
         return True
@@ -2140,8 +2157,9 @@ def chrome_guard(cmd, cwd, platform=None):
     for p in _cg_script_files(cmd, cwd):
         try:
             with open(p, errors="replace") as f:
-                if _cg_offends(f.read()):
-                    culprits.append(p)
+                text = f.read()
+            if _cg_offends(text) and not _cg_helpers_flagged(text, p):
+                culprits.append(p)
         except OSError:
             pass
     if not culprits:

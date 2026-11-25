@@ -1,4 +1,4 @@
-"""Chrome no-copy guard: the 20 cases ported from the predecessor, plus CLI and platform."""
+"""Chrome no-copy guard: the cases ported from the predecessor, plus CLI and platform."""
 import contextlib
 import io
 import json
@@ -21,7 +21,16 @@ FILES = {
     "bad.py": "from playwright.sync_api import sync_playwright\nb = p.chromium.launch(channel='chrome')",
     "bad.sh": 'CHROME="/Applications/Google ' + 'Chrome.app/Contents/MacOS/Google ' + 'Chrome"\n"$CHROME" --headless --screenshot x\n',
     "good.cjs": "await chromium.launch({channel:'chrome',args:['--disable-features=" + FLAG + "']})",
-    "proofs.cjs": "const {launch}=require(process.env.HOME+'/.claude/plugins/cache/proofs/proofs/1.6.10/shared/review_page/launch.cjs'); chromium.launch",
+    # A script whose local helper passes the flag is allowed; one whose helper
+    # does not is refused.
+    "scripts/shoot.cjs": "const {chromium}=require('playwright');const {args}=require('./launch.cjs');"
+                         "(async()=>{await chromium.launch({channel:'chrome',args})})()",
+    "scripts/launch.cjs": "module.exports.args=['--disable-features=" + FLAG + "']",
+    "scripts/shoot_bare.mjs": "import { chromium } from 'playwright';\nimport { args } from '../lib/opts.mjs';\n"
+                              "await chromium.launch({ channel: 'chrome', args });",
+    "lib/opts.mjs": "export const args = ['--headless'];",
+    "scripts/deep.cjs": "const {chromium}=require('playwright');require('./mid.cjs');chromium.launch()",
+    "scripts/mid.cjs": "require('./launch.cjs')",
     "plain.cjs": "console.log(1)",
 }
 
@@ -29,7 +38,8 @@ FILES = {
 def cases(here):
     return [
         ("node bad.cjs", True), ("cd " + here + " && node bad.cjs", True),
-        ("node bad2.mjs", True), ("node good.cjs", False), ("node proofs.cjs", False),
+        ("node bad2.mjs", True), ("node good.cjs", False), ("node scripts/shoot.cjs", False),
+        ("node scripts/shoot_bare.mjs", True), ("node scripts/deep.cjs", True),
         ("node plain.cjs", False),
         (APP + " --headless --screenshot x", True),
         (APP + " --headless --disable-features=" + FLAG, False),
@@ -50,14 +60,16 @@ class GuardBase(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
         for name, text in FILES.items():
-            with open(os.path.join(self.dir, name), "w") as f:
+            path = os.path.join(self.dir, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
                 f.write(text)
 
 
 class ChromeGuardTest(GuardBase):
-    def test_twenty_cases(self):
+    def test_cases(self):
         cs = cases(self.dir)
-        self.assertEqual(len(cs), 20)
+        self.assertEqual(len(cs), 22)
         for cmd, refuse in cs:
             cwd = "/" if cmd.startswith("cd ") else self.dir
             with self.subTest(cmd=cmd[:60]):
