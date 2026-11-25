@@ -166,6 +166,7 @@ class Memory:
     swap_used: int            # bytes; 0 when unreadable
     pressure: "int | None"    # macOS level 1/2/4; None elsewhere or unreadable
     oom_kills: int            # OOM-killer count so far; 0 when unreadable
+    compressor: int = 0       # macOS: bytes of RAM the compressor occupies; 0 elsewhere
 
 
 def _kv(text):
@@ -181,7 +182,8 @@ def _kv(text):
     return out
 
 
-def _vm_stat_available(text):
+def _vm_stat_pages(text):
+    """(page size, {line name: pages}) from vm_stat output; page 0 if unreadable."""
     page = 0
     pages = {}
     for line in (text or "").splitlines():
@@ -193,10 +195,29 @@ def _vm_stat_available(text):
             val = val.strip().rstrip(".")
             if val.isdigit():
                 pages[name.strip()] = int(val)
-    wanted = ("Pages free", "Pages inactive", "Pages purgeable", "Pages speculative")
+    return page, pages
+
+
+def _vm_stat_compressor(text):
+    page, pages = _vm_stat_pages(text)
+    return page * pages.get("Pages occupied by compressor", 0)
+
+
+def _vm_stat_available(text):
+    page, pages = _vm_stat_pages(text)
     if not page or "Pages free" not in pages:
         return None
-    return sum(pages.get(k, 0) for k in wanted) * page
+    free, spec = pages["Pages free"], pages.get("Pages speculative", 0)
+    inactive = pages.get("Pages inactive", 0)
+    # Inactive pages can be file-backed (dropped at once) or anonymous (only
+    # compressed or swapped, which is what raises memory pressure). File-backed
+    # also holds the speculative pages, so inactive file pages are at most
+    # file-backed - speculative. Wild run mac8-20261125-4: inactive 2.0 GB but only
+    # 1.4 GB of it could be file-backed, and counting all of it said "room" for an
+    # agent that pushed pressure to warn. No File-backed line: count all inactive.
+    if "File-backed pages" in pages:
+        inactive = min(inactive, max(0, pages["File-backed pages"] - spec))
+    return (free + spec + pages.get("Pages purgeable", 0) + inactive) * page
 
 
 def _swap_macos(text):
@@ -232,9 +253,11 @@ def _container_available(probe, host_mem):
 def read_memory(probe, env):
     """Current memory readings for this environment. Never raises."""
     total, available, pressure, oom = env.mem_total, None, None, 0
-    swap_total = swap_used = 0
+    swap_total = swap_used = compressor = 0
     if env.kind == "macos":
-        available = _vm_stat_available(probe.run(["vm_stat"]))
+        vm_stat = probe.run(["vm_stat"])
+        available = _vm_stat_available(vm_stat)
+        compressor = _vm_stat_compressor(vm_stat)
         swap_total, swap_used = _swap_macos(probe.run(["sysctl", "vm.swapusage"]))
         pressure = _int(probe.run(
             ["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]))
@@ -251,7 +274,7 @@ def read_memory(probe, env):
             oom = (_kv(probe.read("/sys/fs/cgroup/memory.events")).get("oom_kill")
                    or _kv(probe.read("/sys/fs/cgroup/memory/memory.oom_control"))
                    .get("oom_kill", 0))
-    return Memory(total, available, swap_total, swap_used, pressure, oom)
+    return Memory(total, available, swap_total, swap_used, pressure, oom, compressor)
 
 
 # ------------------------------------------------------------ processes
@@ -1475,27 +1498,48 @@ def _leftover_dbs(dbs, wts, repos, roots=()):
     return gone, unjudged
 
 
-# pg_database_size walks every database's files; on a Mac busy writing to disk
-# it took 12 s (wild run mac8-20261125-2), so the usual 5 s is too short.
-PSQL_TIMEOUT = 20
+# Naming and sizing are two queries. The names are a plain catalog read (0.8 s
+# idle, mostly psql starting up). pg_database_size walks every database's files:
+# 12 s on a Mac busy writing files (wild run mac8-20261125-2), past 20 s in run 4,
+# so sizing gets its own time limit and failing it only loses the sizes. Names
+# get at most 8 s; sizes get whatever is left of 1.0.3's single 20 s limit.
+PSQL_NAMES_TIMEOUT = 8
+PSQL_BUDGET = 20
+_clock = time.monotonic                  # tests replace it
+_TEST_DB_WHERE = "from pg_database where datname like '%test%'"
+
+
+def _psql(probe, sql, timeout):
+    return probe.run(["psql", "-w", "-d", "postgres", "-Atqc", sql], timeout=timeout)
 
 
 def check_test_dbs(probe, cfg, wts=_UNSET):
     """wts: an already-made list_worktrees() result (None = couldn't list)."""
     if not probe.which("psql"):
         return None                      # Postgres is optional
-    out = probe.run(["psql", "-w", "-d", "postgres", "-Atqc", "select datname, pg_database_size(datname) "
-                     "from pg_database where datname like '%test%'"],
-                    timeout=PSQL_TIMEOUT)
+    started = _clock()
+    out = _psql(probe, "select datname " + _TEST_DB_WHERE, PSQL_NAMES_TIMEOUT)
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
-    dbs = []
-    for line in out.splitlines():
-        name, _, n = line.rpartition("|")
-        if n.strip().isdigit():
-            dbs.append((name.strip(), int(n)))
+    names = sorted({line.strip() for line in out.splitlines() if line.strip()})
+    sized = False
+    sizes = {}
+    left = PSQL_BUDGET - (_clock() - started)
+    if names and left >= 1:
+        sized_out = _psql(probe, "select datname, pg_database_size(datname) " + _TEST_DB_WHERE,
+                          left)
+        if sized_out is not None:
+            sized = True
+            for line in sized_out.splitlines():
+                name, _, n = line.rpartition("|")
+                if n.strip().isdigit():
+                    sizes[name.strip()] = int(n)
+    # A database made between the two queries has no size: count it as 0.
+    dbs = [(nm, sizes.get(nm, 0)) for nm in names]
     dbs.sort(key=lambda t: (-t[1], t[0]))
     n, total = len(dbs), sum(sz for _, sz in dbs)
+    value = "%d · %s GB" % (n, _gb1(total)) if sized or not names else "%d · size unknown" % n
+    unsized = " (sizes couldn't be read)" if names and not sized else ""
     has_wt = any(_WT_DB.match(name) for name, _ in dbs)
     repos = _repos(cfg.roots) if has_wt else []
     if wts is _UNSET:
@@ -1509,8 +1553,8 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
             len(gone), "" if len(gone) == 1 else "s", ", ".join(nm for nm, _ in gone[:8]))
         if len(gone) > 8:
             why += ", +%d more" % (len(gone) - 8)
-        return Check("test_dbs", "Test databases", "disk", status,
-                     "%d · %s GB" % (n, _gb1(total)), why,
+        why += unsized
+        return Check("test_dbs", "Test databases", "disk", status, value, why,
                      "Drop the databases whose worktree is gone.",
                      "\n".join("dropdb --if-exists " + shlex.quote(nm) for nm, _ in gone),
                      sum(sz for _, sz in gone), "disk")
@@ -1522,8 +1566,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         why += " (couldn't list worktrees, so none are called leftover)"
     elif unjudged:
         why += " (%d worktree databases not judged: their repo isn't under roots)" % len(unjudged)
-    return Check("test_dbs", "Test databases", "disk", status,
-                 "%d · %s GB" % (n, _gb1(total)), why)
+    return Check("test_dbs", "Test databases", "disk", status, value, why + unsized)
 
 
 def _glob_mine(pattern):
@@ -1721,6 +1764,22 @@ def _freed(checks):
     return mem + sum(pids.values()), disk
 
 
+# macOS: when the compressor already occupies this share of RAM, a new agent's
+# memory comes from compressing (or swapping) even more, so the safety floor
+# rises. Wild run mac8-20261125-4 false "room": occupied 1.91 GiB of 8 GiB (24%).
+COMPRESSOR_HEAVY_PCT = 20
+COMPRESSED_FLOOR_PCT = 25
+
+
+def _mem_floor_pct(env, mem, total, cfg):
+    """(floor percent, True when raised because memory is heavily compressed)."""
+    if (env.kind == "macos" and total
+            and mem.compressor * 100 >= total * COMPRESSOR_HEAVY_PCT
+            and COMPRESSED_FLOOR_PCT > cfg.mem_floor_pct):
+        return COMPRESSED_FLOOR_PCT, True
+    return cfg.mem_floor_pct, False
+
+
 def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     """Is there room for another agent? Pure: no probing, no I/O."""
     # Footprints: an idle session is the agent's own memory (no children).
@@ -1733,8 +1792,9 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     tests_fp = idle_fp + (largest if largest > 0 else cfg.tests_default)
 
     total = mem.total or env.mem_total   # the container limit inside a container
+    floor_pct, compressed = _mem_floor_pct(env, mem, total, cfg)
     mem_room = (None if mem.available is None
-                else mem.available - total * cfg.mem_floor_pct // 100)
+                else mem.available - total * floor_pct // 100)
     floor = disk_floor_for(cfg, env)
     disk_room = None if disk_free is None else disk_free - floor
     # Per-agent disk cost: median worktree size. The spec also adds the median
@@ -1771,9 +1831,10 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
             u for u in ("memory", "disk") if u in unknown))
     else:
         if mem_room < idle_fp:
-            reasons.append("memory is below the %d%% safety floor" % cfg.mem_floor_pct
-                           if mem_room <= 0 else
-                           "not enough memory above the %d%% safety floor" % cfg.mem_floor_pct)
+            reasons.append(("memory is below the %d%% safety floor" % floor_pct
+                            if mem_room <= 0 else
+                            "not enough memory above the %d%% safety floor" % floor_pct)
+                           + (" (memory is already heavily compressed)" if compressed else ""))
         if disk_room < disk_per_agent:
             reasons.append("disk is below the %s GB floor" % _gb0(floor)
                            if disk_room <= 0 else
@@ -1820,7 +1881,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 CACHE_FRESH_SECS = 30 * 60
 
 

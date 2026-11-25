@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "host-headroom"
-version = "1.0.3"
+version = "1.0.4"
 description = "Is there room for another AI coding agent on this machine? Read-only."
 requires-python = ">=3.9"
 license = { text = "MIT" }

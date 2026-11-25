@@ -18,6 +18,17 @@ from host_headroom import (GB, MB, Env, Probe, Proc, Watch, check_agent_files,
 DAY = 86400
 
 
+def pg_reply(cmd, out, sizes=True):
+    """Answer check_test_dbs' two psql queries from one "name|size" listing:
+    the names query gets the names alone, the sizes query gets the listing
+    (or None when `sizes` is False, as if it timed out)."""
+    if out is None:
+        return None
+    if "pg_database_size" in cmd[-1]:
+        return out if sizes else None
+    return "".join(line.rpartition("|")[0] + "\n" for line in out.splitlines() if line)
+
+
 def cfg(**kw):
     c = hh._build({"roots": []})
     for k, v in kw.items():
@@ -383,7 +394,7 @@ class Others(TempCase):
             def which(self, name):
                 return "/bin/psql"
             def run(self, cmd, timeout=5):
-                return self.out
+                return pg_reply(cmd, self.out)
         lines = "".join("app_test%d|%d\n" % (i, MB) for i in range(25))
         self.assertEqual(check_test_dbs(Pg(lines), cfg()).status, "warn")
         self.assertEqual(check_test_dbs(Pg("app_test|1048576\n"), cfg()).status, "ok")
@@ -422,27 +433,105 @@ class Others(TempCase):
                          [os.path.join(self.tmp, "org", "repo"),
                           os.path.join(self.tmp, "plain")])
 
-    def _pg(self, out):
+    def _pg(self, out, sizes=True, seen=None):
         class Pg(Probe):
             def which(self, name):
                 return "/bin/psql"
             def run(self, cmd, timeout=5):
-                return out
+                if seen is not None:
+                    seen.append((cmd[-1], timeout))
+                return pg_reply(cmd, out, sizes)
         return Pg()
 
-    def test_test_dbs_query_gets_a_long_timeout(self):
-        """pg_database_size took 12 s on a Mac busy writing files (wild run
-        mac8-20261125-2); the default 5 s turned that into "couldn't check"."""
+    def test_test_dbs_names_query_does_not_size(self):
+        """pg_database_size walks every database's files; under heavy disk
+        writes it ran past 20 s (wild run mac8-20261125-4). The first query
+        must be a plain catalog read so naming never waits on sizing."""
+        seen = []
+        check_test_dbs(self._pg("app_test|5\n", seen=seen), cfg(), wts=[])
+        self.assertNotIn("pg_database_size", seen[0][0])
+        self.assertIn("datname", seen[0][0])
+        self.assertIn("pg_database_size", seen[1][0])
+
+    def _timed_pg(self, names_secs, out="app_test|5\n"):
+        """A psql fake on a fake clock: the names query takes `names_secs`."""
+        now = [100.0]
         seen = []
         class Pg(Probe):
             def which(self, name):
                 return "/bin/psql"
             def run(self, cmd, timeout=5):
                 seen.append(timeout)
-                return "app_test|5\n"
-        check_test_dbs(Pg(), cfg(), wts=[])
-        self.assertEqual(seen, [hh.PSQL_TIMEOUT])
-        self.assertGreaterEqual(hh.PSQL_TIMEOUT, 20)
+                if "pg_database_size" not in cmd[-1]:
+                    now[0] += names_secs
+                return pg_reply(cmd, out)
+        return Pg(), seen, mock.patch.object(hh, "_clock", lambda: now[0])
+
+    def test_test_dbs_budget_is_twenty_seconds_with_names_capped(self):
+        """Two queries, but the worst case stays where 1.0.3's one 20 s query was."""
+        self.assertEqual((hh.PSQL_NAMES_TIMEOUT, hh.PSQL_BUDGET), (8, 20))
+
+    def test_test_dbs_sizes_get_what_is_left_of_the_budget(self):
+        probe, seen, clock = self._timed_pg(0.8)
+        with clock:
+            c = check_test_dbs(probe, cfg(), wts=[])
+        self.assertEqual(seen[0], hh.PSQL_NAMES_TIMEOUT)
+        self.assertAlmostEqual(seen[1], 19.2)
+        self.assertNotIn("sizes couldn't be read", c.why)
+
+    def test_test_dbs_slow_names_leave_less_for_sizes(self):
+        probe, seen, clock = self._timed_pg(7.5)
+        with clock:
+            check_test_dbs(probe, cfg(), wts=[])
+        self.assertAlmostEqual(seen[1], 12.5)
+        self.assertLessEqual(7.5 + seen[1], hh.PSQL_BUDGET)
+
+    def test_test_dbs_no_budget_left_skips_sizing(self):
+        probe, seen, clock = self._timed_pg(19.5)
+        with clock:
+            c = check_test_dbs(probe, cfg(), wts=[])
+        self.assertEqual(len(seen), 1)
+        self.assertIn("(sizes couldn't be read)", c.why)
+        self.assertEqual(c.status, "ok")
+
+    def test_test_dbs_no_databases_skips_the_sizes_query(self):
+        seen = []
+        c = check_test_dbs(self._pg("", seen=seen), cfg(), wts=[])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(c.status, "ok")
+
+    def test_test_dbs_names_leftover_when_sizes_time_out(self):
+        out = "app_test|1000\napp_test_wt_gone|5000\napp_test_wt_alive|9000\n"
+        c = check_test_dbs(self._pg(out, sizes=False), self._app("app"),
+                           wts=[self._wt("wt-alive")])
+        self.assertEqual(c.status, "warn")
+        self.assertIn("1 leftover test database (their worktree is gone): app_test_wt_gone",
+                      c.why)
+        self.assertIn("(sizes couldn't be read)", c.why)
+        self.assertEqual(c.cmd, "dropdb --if-exists app_test_wt_gone")
+        self.assertEqual(c.frees, 0)
+        self.assertEqual(c.value, "3 · size unknown")
+
+    def test_test_dbs_unsized_leftovers_sort_by_name(self):
+        out = "app_test_wt_b|1\napp_test_wt_a|2\n"
+        c = check_test_dbs(self._pg(out, sizes=False), self._app("app"), wts=[])
+        self.assertEqual(c.cmd.splitlines(), ["dropdb --if-exists app_test_wt_a",
+                                              "dropdb --if-exists app_test_wt_b"])
+
+    def test_test_dbs_sized_leftovers_sort_largest_first(self):
+        out = "app_test_wt_a|1\napp_test_wt_b|2\n"
+        c = check_test_dbs(self._pg(out), self._app("app"), wts=[])
+        self.assertEqual(c.cmd.splitlines(), ["dropdb --if-exists app_test_wt_b",
+                                              "dropdb --if-exists app_test_wt_a"])
+        self.assertEqual(c.frees, 3)
+
+    def test_test_dbs_no_leftovers_when_sizes_time_out(self):
+        c = check_test_dbs(self._pg("app_test|5\n", sizes=False), cfg(), wts=[])
+        self.assertEqual(c.status, "ok")
+        self.assertIn("(sizes couldn't be read)", c.why)
+
+    def test_test_dbs_unknown_only_when_names_fail(self):
+        self.assertEqual(check_test_dbs(self._pg(None), cfg(), wts=[]).status, "unknown")
 
     def _app(self, *names):
         """Real repo folders under self.tmp; returns a config scanning it."""
@@ -500,7 +589,7 @@ class Others(TempCase):
                 return "/bin/psql" if name == "psql" else super().which(name)
             def run(self, cmd, timeout=5):
                 if cmd[0] == "psql":
-                    return "app_test_wt_gone|5000\n"
+                    return pg_reply(cmd, "app_test_wt_gone|5000\n")
                 return super().run(cmd, timeout)
         conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files",
                                                     "chrome_copies"]})
