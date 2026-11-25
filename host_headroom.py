@@ -1363,6 +1363,10 @@ def _non_empty(path):
         return True              # can't look inside: assume it holds a copy
 
 
+def _copies(n):
+    return "1 copy" if n == 1 else "%d copies" % n
+
+
 def check_chrome_copies(probe, pattern=None, sized=True):
     """sized=False (for --brief) skips the size walk: a non-empty copy folder
     is reported red, since one Chrome copy is over a gigabyte."""
@@ -1376,14 +1380,14 @@ def check_chrome_copies(probe, pattern=None, sized=True):
                          "no leftover Chrome copies")
         return Check("chrome_copies", "Chrome leftover copies", "disk", "red",
                      "%d found" % len(full),
-                     "Chrome left %d copies of itself (not sized in --brief)" % len(full),
+                     "Chrome left %s of itself (not sized in --brief)" % _copies(len(full)),
                      _CHROME_FIX, "\n".join("rm -rf " + _dq(p) for p in full))
     total, _, partial = _sized(paths)
     if not paths:
         return Check("chrome_copies", "Chrome leftover copies", "disk", "ok", "none",
                      "no leftover Chrome copies")
     status = "red" if total > GB else "warn" if total > 300 * MB else "ok"
-    why = "Chrome left %d copies of itself" % len(paths) + (" (some folders couldn't be read)" if partial else "")
+    why = "Chrome left %s of itself" % _copies(len(paths)) + (" (some folders couldn't be read)" if partial else "")
     if status == "ok":
         if partial:
             status = "unknown"

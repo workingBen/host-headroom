@@ -312,6 +312,7 @@ class Others(TempCase):
         with mock.patch.object(hh, "_sized", return_value=(400 * MB, "", False)):
             c = check_chrome_copies(Mac(), pattern=os.path.join(self.tmp, "*", "X", "com.google.Chrome.code_sign_clone"))
         self.assertEqual(c.status, "warn")
+        self.assertEqual(c.why, "Chrome left 1 copy of itself")
         self.assertEqual(c.cmd, 'rm -rf "%s"' % clone)
         self.assertIn("MacAppCodeSignClone", c.fix)
         with mock.patch.object(hh, "_sized", return_value=(2 * GB, "", False)):
