@@ -163,6 +163,7 @@ class Worktrees(GitCase):
         c = check_worktrees(self.probe, cfg(roots=[self.root]), self.others)
         self.assertEqual(c.status, "warn")
         self.assertIn("wt-old (merged, clean, idle 7+ days)", c.why)
+        self.assertEqual(c.value, "1 stale · wt-old")
         self.assertNotIn("wt-fresh", c.why)
         self.assertEqual(c.cmd, "git -C %s worktree remove %s" % (
             self.repo, os.path.join(self.root, "wt-old")))
@@ -258,6 +259,11 @@ class Worktrees(GitCase):
                 return None
         c = check_worktrees(NoGit(), cfg(roots=[self.root]), self.others)
         self.assertEqual((c.status, c.why), ("unknown", "couldn't check: git worktree"))
+
+    def test_stale_value_names_up_to_four(self):
+        self.assertEqual(hh._stale_value(["a", "b", "c"]), "3 stale · a, b, c")
+        self.assertEqual(hh._stale_value(["a", "b", "c", "d", "e", "f"]),
+                         "6 stale · a, b, c, d and 2 more")
 
     def test_no_roots_is_unknown_not_clean(self):
         for check in (lambda c: check_worktrees(self.probe, c, []), check_logs):

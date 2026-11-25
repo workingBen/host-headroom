@@ -97,6 +97,19 @@ class TextOutput(unittest.TestCase):
         self.assertIn("kill 400", t)
         self.assertLess(t.index("✗ "), t.index("! "))   # red before warn
 
+    def test_problem_lines_always_say_why_before_fix_and_cmd(self):
+        r = {"checks": [{"status": "warn", "name": "Old worktrees",
+                         "value": "1 stale · wt-old",
+                         "why": "safe to remove: wt-old (merged, clean, idle 7+ days)",
+                         "fix": "Remove worktrees whose branch is merged.",
+                         "cmd": "git -C /r worktree remove /r/wt-old"}]}
+        self.assertEqual(host_headroom._problem_lines(r), [
+            "Problems",
+            "  ! Old worktrees            1 stale · wt-old",
+            "      safe to remove: wt-old (merged, clean, idle 7+ days)",
+            "      Remove worktrees whose branch is merged.",
+            "      $ git -C /r worktree remove /r/wt-old"])
+
     def test_room_line_names_both_numbers(self):
         r = readings(MacProbe(ps=IDLE_PS, avail_pages=(1500000, 300000)), cfg(),
                      cache={}, now=NOW)

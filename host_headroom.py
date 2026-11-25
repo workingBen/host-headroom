@@ -1258,6 +1258,14 @@ def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
     return out
 
 
+def _stale_value(names):
+    """"3 stale · wt-a, wt-b, wt-c": up to four names, then "and N more"."""
+    shown = ", ".join(names[:4])
+    if len(names) > 4:
+        shown += " and %d more" % (len(names) - 4)
+    return "%d stale · %s" % (len(names), shown)
+
+
 def check_worktrees(probe, cfg, procs, wts=None):
     """wts: an already-made list_worktrees() result, so a full run lists once."""
     days = cfg.thresholds["worktree_stale_days"]
@@ -1276,7 +1284,8 @@ def check_worktrees(probe, cfg, procs, wts=None):
                      "%d worktrees" % len(wts), "none are merged, clean and idle %d+ days" % days)
     names = ", ".join("%s (merged, clean, idle %d+ days)" % (os.path.basename(w.path), days)
                       for w in stale)
-    return Check("worktrees", "Old worktrees", "disk", "warn", "%d stale" % len(stale),
+    return Check("worktrees", "Old worktrees", "disk", "warn",
+                 _stale_value([os.path.basename(w.path) for w in stale]),
                  "safe to remove: " + names,
                  "Remove worktrees whose branch is merged and that have no changes.",
                  "\n".join("git -C %s worktree remove %s" % (shlex.quote(w.repo), shlex.quote(w.path))
@@ -1853,7 +1862,7 @@ def _problem_lines(r):
     for c in bad:
         out.append("  %s %-24s %s" % ("✗" if c["status"] == "red" else "!",
                                       c["name"], c["value"]))
-        lines = c["fix"].splitlines() or [c["why"]]
+        lines = [c["why"]] + c["fix"].splitlines()
         out += ["      " + ln for ln in lines if ln]
         out += ["      $ " + ln for ln in c["cmd"].splitlines() if ln]
     return out
