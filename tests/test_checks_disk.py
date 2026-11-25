@@ -339,7 +339,7 @@ class Others(TempCase):
             with mock.patch.object(hh, "size_of", return_value=(GB, False)):
                 c = check_leftovers(_Linux())
             self.assertEqual(c.status, "warn")
-            self.assertEqual(c.cmd, 'rm -rf "$TMPDIR"/remotion-*')
+            self.assertEqual(c.cmd, "rm -rf " + os.path.join(self.tmp, "remotion-abc"))
             with mock.patch.object(hh, "size_of", return_value=(3 * GB, False)):
                 self.assertEqual(check_leftovers(_Linux()).status, "red")
 
@@ -499,8 +499,22 @@ class Others(TempCase):
         out = "other_test_wt_x|5\napp_test_wt_x|4\n"
         c = check_test_dbs(self._pg(out), self._app("app", "other"),
                            wts=[self._wt("wt-x", "other")])
-        # other's worktree is alive; app has none, so only app's DB is gone
-        self.assertEqual(c.cmd, "dropdb --if-exists app_test_wt_x")
+        # same topic, another clone's live worktree: doubt means not leftover
+        self.assertEqual(c.cmd, "")
+
+    def test_test_dbs_second_clone_with_other_name_keeps_db(self):
+        c = check_test_dbs(self._pg("app_test_wt_foo|5\n"), self._app("app", "app-copy"),
+                           wts=[self._wt("wt-foo", "app-copy")])
+        self.assertEqual((c.status, c.cmd), ("ok", ""))
+
+    def test_test_dbs_wt_folder_on_disk_keeps_db(self):
+        cf = self._app("app")
+        os.makedirs(os.path.join(self.tmp, "wt-foo-bar"))
+        c = check_test_dbs(self._pg("app_test_wt_foo_bar|5\n"), cf, wts=[])
+        self.assertEqual(c.cmd, "")
+        os.makedirs(os.path.join(self.tmp, "wts", "wt-beside"))
+        c = check_test_dbs(self._pg("app_test_wt_beside|5\n"), cf, wts=[self._wt("wt-x")])
+        self.assertEqual(c.cmd, "")
 
     def test_test_dbs_unknown_app_is_not_judged(self):
         c = check_test_dbs(self._pg("stranger_test_wt_x|5\n"), self._app("app"), wts=[])

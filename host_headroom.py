@@ -1439,32 +1439,39 @@ _UNSET = object()
 _WT_DB = re.compile(r"^(.+?)_test_wt_(.+)$")
 
 
-def _leftover_dbs(dbs, wts, repos):
+def _leftover_dbs(dbs, wts, repos, roots=()):
     """(leftover, not_judged) test DBs.
 
-    A DB is judged only against the linked worktrees of the scanned repo whose
-    folder name matches its app prefix, and is alive if either its full topic or
-    the topic minus a trailing _N matches one of them. Doubt means not leftover.
+    The app prefix only decides WHETHER a DB is judged (it must match a scanned
+    repo's folder name). Once judged, it is alive if its topic, with or without a
+    trailing _N, names a linked worktree of ANY scanned repo, or a wt-<topic>
+    folder exists beside a listed worktree or at most one level under a root.
+    Doubt means not leftover.
     """
-    by_app = {}
-    for r in repos:
-        by_app.setdefault(os.path.basename(r).replace("-", "_"), []).append(os.path.realpath(r))
+    apps = {os.path.basename(r).replace("-", "_") for r in repos}
+    alive = {os.path.basename(r).replace("-", "_") for r in repos}
+    alive |= {os.path.basename(w.path).replace("-", "_") for w in wts}
+    parents = {os.path.dirname(w.path) for w in wts}
+    for root in roots:
+        root = os.path.expanduser(root)
+        parents.add(root)
+        parents.update(_subdirs(root))
     gone, unjudged = [], []
     for name, size in dbs:
         m = _WT_DB.match(name)
         if not m:
             continue
-        mains = by_app.get(m.group(1))
-        if not mains:
+        if m.group(1) not in apps:
             unjudged.append((name, size))
             continue
-        alive = {os.path.basename(r).replace("-", "_") for r in mains}
-        alive |= {os.path.basename(w.path).replace("-", "_") for w in wts
-                  if os.path.realpath(w.repo) in mains}
         topic = m.group(2)
-        forms = {"wt_" + topic, "wt_" + re.sub(r"_\d+$", "", topic)}
-        if not forms & alive:
-            gone.append((name, size))
+        topics = {topic, re.sub(r"_\d+$", "", topic)}
+        if any("wt_" + t in alive for t in topics):
+            continue
+        folders = {"wt-" + t.replace("_", "-") for t in topics} | {"wt-" + t for t in topics}
+        if any(os.path.isdir(os.path.join(d, f)) for d in parents for f in folders):
+            continue
+        gone.append((name, size))
     return gone, unjudged
 
 
@@ -1489,7 +1496,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         wts = list_worktrees(probe, cfg.roots) if repos else None
     if not repos:
         wts = None                       # nothing scanned: can't call anything gone
-    gone, unjudged = _leftover_dbs(dbs, wts, repos) if wts is not None else ([], [])
+    gone, unjudged = _leftover_dbs(dbs, wts, repos, cfg.roots) if wts is not None else ([], [])
     status = "warn" if gone or n > 20 else "ok"
     if gone:
         why = "%d leftover test database%s (their worktree is gone): %s" % (
@@ -1601,7 +1608,8 @@ def check_leftovers(probe):
         status = "unknown"
     return Check("leftovers", "Render leftovers", "disk", status, "%s GB" % _gb1(total), why,
                  "Delete old render folders once no render is running." if status != "ok" else "",
-                 'rm -rf "$TMPDIR"/remotion-*' if status in ("warn", "red") else "",
+                 "\n".join("rm -rf " + shlex.quote(p) for p in paths)
+                 if status in ("warn", "red") else "",
                  total if status in ("warn", "red") else 0, "disk")
 
 
