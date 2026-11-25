@@ -1303,10 +1303,34 @@ def _glob_mine(pattern):
     return [p for p in sorted(glob.glob(pattern)) if _mine(p)]
 
 
-def check_chrome_copies(probe, pattern="/private/var/folders/*/*/X/com.google.Chrome.code_sign_clone"):
+CHROME_CLONE_GLOB = "/private/var/folders/*/*/X/com.google.Chrome.code_sign_clone"
+_CHROME_FIX = ("Quit Chrome, then delete the copies. To stop new ones, start Chrome "
+               "with --disable-features=MacAppCodeSignClone.")
+
+
+def _non_empty(path):
+    try:
+        with os.scandir(path) as it:
+            return any(True for _ in it)
+    except OSError:
+        return True              # can't look inside: assume it holds a copy
+
+
+def check_chrome_copies(probe, pattern=None, sized=True):
+    """sized=False (for --brief) skips the size walk: a non-empty copy folder
+    is reported red, since one Chrome copy is over a gigabyte."""
     if probe.platform != "darwin":
         return None
-    paths = _glob_mine(pattern)
+    paths = _glob_mine(pattern or CHROME_CLONE_GLOB)
+    if not sized:
+        full = [p for p in paths if _non_empty(p)]
+        if not full:
+            return Check("chrome_copies", "Chrome leftover copies", "disk", "ok", "none",
+                         "no leftover Chrome copies")
+        return Check("chrome_copies", "Chrome leftover copies", "disk", "red",
+                     "%d found" % len(full),
+                     "Chrome left %d copies of itself (not sized in --brief)" % len(full),
+                     _CHROME_FIX, "\n".join("rm -rf " + _dq(p) for p in full))
     total, _, partial = _sized(paths)
     if not paths:
         return Check("chrome_copies", "Chrome leftover copies", "disk", "ok", "none",
@@ -1314,9 +1338,7 @@ def check_chrome_copies(probe, pattern="/private/var/folders/*/*/X/com.google.Ch
     status = "red" if total > GB else "warn"
     why = "Chrome left %d copies of itself" % len(paths) + (" (some folders couldn't be read)" if partial else "")
     return Check("chrome_copies", "Chrome leftover copies", "disk", status,
-                 "%s GB" % _gb1(total), why,
-                 "Quit Chrome, then delete the copies. To stop new ones, start Chrome "
-                 "with --disable-features=MacAppCodeSignClone.",
+                 "%s GB" % _gb1(total), why, _CHROME_FIX,
                  "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk")
 
 
@@ -1626,6 +1648,18 @@ def _stamp(now):
     return datetime.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
 
 
+_PS_CHECKS = {"stuck_tests": ("Stuck test runs", "now"),
+              "suites_at_once": ("Test suites at once", "now"),
+              "servers": ("Dev servers left running", "now"),
+              "orphans": ("Orphaned processes", "now"),
+              "worktrees": ("Old worktrees", "disk")}
+
+
+def _no_ps(cid):
+    name, group = _PS_CHECKS[cid]
+    return _unknown(cid, name, "running processes (ps)", group)
+
+
 def readings(probe, cfg, cache=None, now=None):
     """Every check, the verdict, and what they read, as a JSON-ready dict."""
     now = time.time() if now is None else now
@@ -1653,6 +1687,10 @@ def readings(probe, cfg, cache=None, now=None):
         ("leftovers", lambda: check_leftovers(probe)),
         ("agent_files", check_agent_files),
     ]
+    if not procs:                # ps always lists itself: [] means ps failed
+        for i, (cid, _) in enumerate(makers):
+            if cid in _PS_CHECKS:
+                makers[i] = (cid, lambda cid=cid: _no_ps(cid))
     checks = [c for cid, make in makers if _on(cfg, cid) for c in [make()] if c]
     checks += [c for c in check_watches(cfg) if _on(cfg, c.id)]
     free = disk_free(probe, env)
@@ -1660,6 +1698,12 @@ def readings(probe, cfg, cache=None, now=None):
     m, d = _freed(v.needs)
     verdict = dataclasses.asdict(v)
     verdict.update(needs=[c.id for c in v.needs], freed=m + d)
+    if not procs:                # like unreadable memory: never "room"
+        reason = "couldn't list running processes"
+        verdict.update(kind="no_room", idle_fit=0, tests_fit=0, needs=[], freed=0,
+                       estimated=False, reasons=[reason] + verdict["reasons"])
+        verdict["line"] = "No room: " + reason + (
+            ". Couldn't check: " + ", ".join(v.unknown) if v.unknown else "")
     return {"version": VERSION, "checked_at": _stamp(now),
             "env": dataclasses.asdict(env), "memory": dataclasses.asdict(mem),
             "disk": {"free": free, "total": _disk_total(probe)},
@@ -1786,13 +1830,14 @@ def brief_readings(probe, cfg, cache=None, now=None):
     if _on(cfg, "stuck_tests") or _on(cfg, "suites_at_once"):
         procs = processes(probe)
         if _on(cfg, "stuck_tests"):
-            checks.append(check_stuck_tests(procs, cfg))
+            checks.append(check_stuck_tests(procs, cfg) if procs else _no_ps("stuck_tests"))
         if _on(cfg, "suites_at_once"):
-            checks.append(check_suites_at_once(procs, env, cfg))
+            checks.append(check_suites_at_once(procs, env, cfg) if procs
+                          else _no_ps("suites_at_once"))
     if _on(cfg, "disk"):
         checks.append(check_disk(probe, env, cfg))
     if _on(cfg, "chrome_copies"):
-        checks.append(check_chrome_copies(probe))
+        checks.append(check_chrome_copies(probe, sized=False))
     cached, v = None, cache.get("verdict")
     written = cache.get("written_at")
     if (isinstance(v, dict) and isinstance(v.get("line"), str)
@@ -1809,7 +1854,10 @@ def render_brief(b):
     if not red and not (cached and cached["kind"] == "no_room"):
         return None
     line = "; ".join(red) + "." if red else ""
-    if cached:
+    unknown = [c["name"] for c in b["checks"] if c["status"] == "unknown"]
+    if unknown:
+        line += " Couldn't check: %s." % ", ".join(unknown)
+    if cached and cached["kind"] == "no_room":
         line += " Last full check (%s ago): %s." % (_words(cached["age_secs"]),
                                                      cached["line"].rstrip("."))
     line = " ".join(line.split())

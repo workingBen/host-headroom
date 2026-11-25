@@ -111,8 +111,24 @@ class TextOutput(unittest.TestCase):
         self.assertRegex(t, r"\nCouldn't check: memory")
 
     def test_no_agents_running(self):
-        r = readings(MacProbe(ps=""), cfg(), cache={}, now=NOW)
+        ps = ps_line(50, 1, "05:00", 2048, 0.0, "/usr/sbin/syslogd") + "\n"
+        r = readings(MacProbe(ps=ps), cfg(), cache={}, now=NOW)
         self.assertIn("no agents running", render_text(r))
+        self.assertNotIn("processes (ps)", json.dumps(r))
+
+    def test_ps_failure_is_couldnt_check_and_never_room(self):
+        probe = MacProbe(avail_pages=(1500000, 300000))
+        del probe.commands[PS]              # ps fails: run() returns None
+        r = readings(probe, cfg(), cache={}, now=NOW)
+        status = {c["id"]: c["status"] for c in r["checks"]}
+        for cid in ("stuck_tests", "suites_at_once", "servers", "orphans", "worktrees"):
+            self.assertEqual(status[cid], "unknown", cid)
+        self.assertEqual(r["verdict"]["kind"], "no_room")
+        self.assertTrue(r["verdict"]["line"].startswith(
+            "No room: couldn't list running processes"))
+        t = render_text(r)
+        self.assertIn("\nNO ROOM\n", t)
+        self.assertRegex(t, r"\nCouldn't check: .*Stuck test runs")
 
 
 class JsonOutput(unittest.TestCase):
@@ -216,6 +232,52 @@ class Brief(unittest.TestCase):
         out = render_brief(brief_readings(MacProbe(**self.GREEN), cfg(), cache=cache, now=NOW))
         self.assertIn("disk is below", json.loads(out)["systemMessage"])
 
+    def test_brief_appends_only_a_no_room_cached_verdict(self):
+        cache = {"verdict": {"line": "Room for 2 idle sessions, or 1 that runs its tests",
+                             "kind": "room"}, "written_at": NOW - 60}
+        out = render_brief(brief_readings(MacProbe(**self.LOW), cfg(), cache=cache, now=NOW))
+        self.assertNotIn("Room for 2", out)
+        self.assertIsNone(render_brief(
+            brief_readings(MacProbe(**self.GREEN), cfg(), cache=cache, now=NOW)))
+
+    def test_brief_ps_failure_is_unknown_not_ok(self):
+        probe = MacProbe(**self.LOW)
+        del probe.commands[PS]
+        b = brief_readings(probe, cfg(), cache={}, now=NOW)
+        status = {c["id"]: c["status"] for c in b["checks"]}
+        self.assertEqual(status["stuck_tests"], "unknown")
+        self.assertEqual(status["suites_at_once"], "unknown")
+        self.assertIn("Couldn't check: Stuck test runs", json.loads(render_brief(b))["systemMessage"])
+
+    def test_brief_chrome_copy_is_red_without_sizing(self):
+        root = tempfile.mkdtemp()
+        clone = os.path.join(root, "a", "b", "X", "com.google.Chrome.code_sign_clone")
+        os.makedirs(os.path.join(clone, "Google Chrome.app"))
+        empty = os.path.join(root, "c", "d", "X", "com.google.Chrome.code_sign_clone")
+        os.makedirs(empty)
+        c = cfg(disabled=["leftovers", "agent_files"])
+
+        def no_walk(*a, **k):
+            raise AssertionError("brief must not size anything")
+        saved = (host_headroom.CHROME_CLONE_GLOB, host_headroom.size_of,
+                 host_headroom._walk_files)
+        host_headroom.CHROME_CLONE_GLOB = os.path.join(
+            root, "*", "*", "X", "com.google.Chrome.code_sign_clone")
+        host_headroom.size_of = host_headroom._walk_files = no_walk
+        try:
+            b = brief_readings(MacProbe(**self.GREEN), c, cache={}, now=NOW)
+            chrome = next(x for x in b["checks"] if x["id"] == "chrome_copies")
+            self.assertEqual((chrome["status"], chrome["value"]), ("red", "1 found"))
+            self.assertIn(clone, chrome["cmd"])
+            self.assertNotIn(empty, chrome["cmd"])
+            self.assertIn("Chrome leftover copies", render_brief(b))
+            os.rmdir(os.path.join(clone, "Google Chrome.app"))
+            b = brief_readings(MacProbe(**self.GREEN), c, cache={}, now=NOW)
+            self.assertIsNone(render_brief(b))
+        finally:
+            (host_headroom.CHROME_CLONE_GLOB, host_headroom.size_of,
+             host_headroom._walk_files) = saved
+
     def test_brief_ignores_stale_cache(self):
         cache = {"verdict": {"line": "No room: old news", "kind": "no_room"},
                  "written_at": NOW - 31 * 60}
@@ -282,9 +344,22 @@ class Busy(unittest.TestCase):
 class Html(unittest.TestCase):
     def test_html_has_both_themes(self):
         probe = MacProbe()
-        probe.commands[PS] += ps_line(500, 1, "01:00", 1000, 0.0,
-                                      "claude <script>alert(1)</script>") + "\n"
-        page = render_html(readings(probe, cfg(), cache={}, now=NOW))
+        # a test run under an agent: rendered as a child row and in the
+        # suites-at-once fix text
+        probe.commands[PS] += ps_line(210, 100, "01:00", 1000, 0.0,
+                                      "jest <script>1</script>") + "\n"
+        big = os.path.join(tempfile.mkdtemp(), "big")
+        with open(big, "w") as f:
+            f.write("x" * 100)
+        c = cfg(watch=[{"label": "Cache", "paths": [big], "warn": "1B", "red": "1GB",
+                        "fix": "<script>f</script>", "cmd": "echo '<script>c</script>'"}])
+        page = render_html(readings(probe, c, cache={}, now=NOW))
+        for raw in ("<script>1", "<script>f", "<script>c"):
+            self.assertNotIn(raw, page)
+        self.assertIn("└ jest &lt;script&gt;1&lt;/script&gt;", page)
+        self.assertIn("&lt;script&gt;f&lt;/script&gt;", page)
+        self.assertRegex(page, r'data-cmd="echo &#x27;&lt;script&gt;c&lt;/script&gt;&#x27;"')
+        self.assertIn("`jest &lt;script&gt;1&lt;/script&gt;` (pid 210)", page)
         self.assertIn("prefers-color-scheme: dark", page)
         self.assertIn('[data-theme="dark"]', page)
         self.assertIn(':root:not([data-theme="light"])', page)
