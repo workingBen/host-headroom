@@ -793,6 +793,11 @@ def _unknown(cid, name, what, group="now"):
                  "couldn't check: " + what)
 
 
+def high_pressure(mem):
+    """macOS reports pressure 1 (normal), 2 (warn) or 4 (critical)."""
+    return mem.pressure is not None and mem.pressure >= 2
+
+
 def check_memory(mem, env):
     if mem.available is None:
         return _unknown("memory", "Memory", "memory")
@@ -801,7 +806,9 @@ def check_memory(mem, env):
     value = "%s GB free of %s GB" % (_gb1(mem.available), _gb0(mem.total))
     if mem.swap_total:
         value += " · swap %s/%s GB" % (_gb1(mem.swap_used), _gb1(mem.swap_total))
-    if pct < 15 or swap > 90:
+    if high_pressure(mem):
+        status, why = "red", "memory pressure is high"
+    elif pct < 15 or swap > 90:
         status, why = "red", "%d%% of memory is available; a new agent could push the machine into swap" % pct
     elif pct < 40 or swap > 50:
         status, why = "warn", "%d%% of memory is available; room is getting tight" % pct
@@ -1542,6 +1549,8 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
             stops.append((c.id, _suites_phrase(agents, c, env)))
     if mem.swap_total > 0 and mem.swap_used > 0.9 * mem.swap_total:
         stops.append((None, "swap is over 90% full"))
+    if high_pressure(mem):
+        stops.append((None, "memory pressure is high"))   # no fix clears it
 
     idle_fit = _fits(idle_fp, mem_room, disk_room, disk_per_agent)
     tests_fit = _fits(tests_fp, mem_room, disk_room, disk_per_agent)

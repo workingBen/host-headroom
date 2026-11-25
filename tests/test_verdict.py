@@ -121,6 +121,21 @@ class Verdict(unittest.TestCase):
                             BIG_DISK, [agent(10, int(0.6 * GB))], [], [], cfg(), {})
         self.assertEqual(v.line, "No room: swap is over 90% full")
 
+    def test_high_memory_pressure_is_a_hard_stop_no_fix_clears(self):
+        c = cfg()
+        floor = host_headroom.disk_floor_for(c, mac())
+        chrome = check("chrome_copies", "Chrome leftover copies", "red", 5 * GB, "disk")
+        for level in (2, 4):
+            m = Memory(8 * GB, 4 * GB, 2 * GB, 0, level, 0)
+            v = compute_verdict(mac(), m, floor - GB // 2,
+                                [agent(10, int(0.6 * GB))], [], [chrome], c, {})
+            self.assertEqual(v.kind, "no_room")
+            self.assertEqual(v.reasons[0], "memory pressure is high")
+            self.assertEqual(v.needs, [])
+        m = Memory(8 * GB, 4 * GB, 2 * GB, 0, 1, 0)
+        v = compute_verdict(mac(), m, BIG_DISK, [agent(10, int(0.6 * GB))], [], [], c, {})
+        self.assertEqual(v.kind, "room")
+
     def test_no_room_names_memory_floor(self):
         v = compute_verdict(mac(), mem(8 * GB, GB), BIG_DISK,
                             [agent(10, int(0.6 * GB))], [], [], cfg(), {})

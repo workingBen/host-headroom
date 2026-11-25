@@ -52,6 +52,13 @@ class MemoryCheck(unittest.TestCase):
         self.assertEqual(check_memory(self.mem(5 * GB, int(1.9 * GB)), env(8)).status, "red")
         self.assertEqual(check_memory(self.mem(5 * GB, int(1.2 * GB)), env(8)).status, "warn")
 
+    def test_high_pressure_is_red(self):
+        m = Memory(8 * GB, int(4.5 * GB), 2 * GB, 0, 2, 0)
+        c = check_memory(m, env(8))
+        self.assertEqual((c.status, c.why), ("red", "memory pressure is high"))
+        m = Memory(8 * GB, int(4.5 * GB), 2 * GB, 0, 1, 0)
+        self.assertEqual(check_memory(m, env(8)).status, "ok")
+
     def test_unreadable_is_unknown(self):
         c = check_memory(self.mem(None), env(8))
         self.assertEqual(c.status, "unknown")
