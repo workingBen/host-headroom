@@ -425,6 +425,419 @@ def find_agents(procs, agent_patterns, test_patterns,
     return agents
 
 
+# ---------------------------------------------------------------- config
+# Config file: $HOST_HEADROOM_CONFIG or ~/.config/host-headroom/config.toml.
+# Every key is optional; with no file everything has a working default.
+#
+#   roots = ["~/code", "~/work"]       # folders scanned for worktrees, logs
+#   port_range = [3000, 9999]          # ports that count as dev servers
+#   disabled = ["chrome_copies"]       # checks to switch off
+#   idle_default = "0.8GB"             # assumed memory for an idle agent
+#   tests_default = "3GB"              # assumed memory for a test run
+#   disk_floor = "15GB"                # free-disk floor (default: 15GB, 5GB
+#   mem_floor_pct = 15                 #   in a container); % memory to keep
+#   test_patterns = ["pytest"]         # replaces the built-in list
+#   server_patterns = ["vite"]         # replaces the built-in list
+#
+#   [agents]                           # name = regex; added to the built-ins
+#   mytool = '(^|/)mytool( |$)'
+#
+#   [thresholds]                       # stuck_test_secs, server_secs,
+#   server_secs = 21600                #   log_bytes, worktree_stale_days
+#
+#   [[watch]]                          # report on any folder you name
+#   label = "Browser cache"
+#   paths = ["~/.cache/browser/*/cache"]   # globs; ~ is expanded
+#   warn = "600MB"                     # sizes: bytes, or "1.5GB" etc.
+#   red = "2GB"
+#   fix = "rm -rf ~/.cache/browser/*/cache"   # optional; only printed
+#   cmd = ""                           # optional; shown next to the finding
+#
+# Read with tomllib on Python 3.11+, else the small parser below, which
+# understands just what is above: comments, bare keys, "basic" and 'literal'
+# strings, integers, floats, booleans, arrays of those, [table] and
+# [[array.of.tables]].
+DEFAULT_ROOTS = ["~/code", "~/src", "~/projects", "~/Developer"]
+DEFAULT_THRESHOLDS = {
+    "stuck_test_secs": 2 * 3600,
+    "server_secs": 12 * 3600,
+    "log_bytes": 100 * MB,
+    "worktree_stale_days": 7,
+}
+_TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
+             "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
+             "server_patterns", "agents", "thresholds", "watch"}
+_WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclasses.dataclass
+class Watch:
+    label: str
+    paths: list
+    warn_bytes: int
+    red_bytes: int
+    fix: str = ""
+    cmd: str = ""
+
+
+@dataclasses.dataclass
+class Config:
+    roots: list
+    agent_patterns: dict
+    test_patterns: list
+    server_patterns: list
+    port_range: tuple
+    thresholds: dict
+    disabled: set
+    watches: list
+    idle_default: int
+    tests_default: int
+    disk_floor: object  # int bytes, or None = use the environment default
+    mem_floor_pct: int
+
+
+_UNITS = {"B": 1, "KB": 1024, "MB": MB, "GB": GB, "TB": 1024 * GB}
+_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)\s*$", re.I)
+
+
+def parse_size(value, what="size"):
+    """Bytes from an int, or a string like "500MB" / "1.5 GB" (1024-based)."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str):
+        m = _SIZE_RE.match(value)
+        if m:
+            return int(float(m.group(1)) * _UNITS[m.group(2).upper()])
+    raise ConfigError("%s: %r is not a size (use bytes or e.g. \"500MB\")"
+                      % (what, value))
+
+
+def disk_floor_for(cfg, env):
+    if cfg.disk_floor is not None:
+        return cfg.disk_floor
+    return (5 if env.kind == "container" else 15) * GB
+
+
+# -- the TOML subset parser
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_INT = re.compile(r"[+-]?\d+$")
+_FLOAT = re.compile(r"[+-]?\d+\.\d+([eE][+-]?\d+)?$")
+_ESCAPES = {'"': '"', "\\": "\\", "n": "\n"}
+
+
+class _Parser:
+    def __init__(self, text):
+        self.s = text
+        self.i = 0
+
+    def fail(self, msg, pos=None):
+        pos = self.i if pos is None else pos
+        raise ConfigError("line %d: %s" % (self.s.count("\n", 0, pos) + 1, msg))
+
+    def skip_blank(self, newlines):
+        s = self.s
+        while self.i < len(s):
+            c = s[self.i]
+            if c in " \t\r" or (newlines and c == "\n"):
+                self.i += 1
+            elif c == "#":
+                while self.i < len(s) and s[self.i] != "\n":
+                    self.i += 1
+            else:
+                break
+
+    def end_of_line(self):
+        self.skip_blank(False)
+        if self.i < len(self.s) and self.s[self.i] != "\n":
+            self.fail("unexpected text after value")
+
+    def name(self):
+        parts = []
+        while True:
+            self.skip_blank(False)
+            m = _BARE_KEY.match(self.s, self.i)
+            if not m:
+                self.fail("expected a name")
+            parts.append(m.group())
+            self.i = m.end()
+            self.skip_blank(False)
+            if self.s.startswith(".", self.i):
+                self.i += 1
+            else:
+                return parts
+
+    def value(self):
+        s = self.s
+        c = s[self.i] if self.i < len(s) else ""
+        if c == '"':
+            return self.basic_string()
+        if c == "'":
+            end = s.find("'", self.i + 1)
+            nl = s.find("\n", self.i)
+            if end < 0 or (0 <= nl < end):
+                self.fail("unterminated string")
+            out = s[self.i + 1:end]
+            self.i = end + 1
+            return out
+        if c == "[":
+            return self.array()
+        m = re.compile(r"[^\s,\]#]+").match(s, self.i)
+        if not m:
+            self.fail("expected a value")
+        tok = m.group()
+        if tok == "true" or tok == "false":
+            out = tok == "true"
+        elif _INT.match(tok):
+            out = int(tok)
+        elif _FLOAT.match(tok):
+            out = float(tok)
+        else:
+            self.fail("unsupported value %r" % tok)
+        self.i = m.end()
+        return out
+
+    def basic_string(self):
+        s = self.s
+        if s.startswith('"""', self.i):
+            self.fail("multi-line strings are not supported")
+        j = self.i + 1
+        out = []
+        while True:
+            if j >= len(s) or s[j] == "\n":
+                self.fail("unterminated string")
+            c = s[j]
+            if c == '"':
+                break
+            if c == "\\":
+                j += 1
+                esc = s[j] if j < len(s) else ""
+                if esc not in _ESCAPES:
+                    self.fail("unsupported escape \\%s" % esc, j)
+                out.append(_ESCAPES[esc])
+            else:
+                out.append(c)
+            j += 1
+        self.i = j + 1
+        return "".join(out)
+
+    def array(self):
+        self.i += 1
+        items = []
+        while True:
+            self.skip_blank(True)
+            if self.i >= len(self.s):
+                self.fail("unterminated array")
+            if self.s[self.i] == "]":
+                self.i += 1
+                return items
+            if self.s[self.i] == "[":
+                self.fail("nested arrays are not supported")
+            items.append(self.value())
+            self.skip_blank(True)
+            if self.s.startswith(",", self.i):
+                self.i += 1
+            elif not self.s.startswith("]", self.i):
+                self.fail("expected , or ] in array")
+
+    def table(self, root, names, is_array):
+        node = root
+        for k in names[:-1]:
+            node = node.setdefault(k, {})
+            if isinstance(node, list):
+                node = node[-1]
+            if not isinstance(node, dict):
+                self.fail("%s is not a table" % k)
+        last = names[-1]
+        if is_array:
+            lst = node.setdefault(last, [])
+            if not isinstance(lst, list):
+                self.fail("%s is not an array of tables" % last)
+            lst.append({})
+            return lst[-1]
+        if last in node:
+            self.fail("table [%s] defined twice" % last)
+        node[last] = {}
+        return node[last]
+
+    def parse(self):
+        root = {}
+        cur = root
+        s = self.s
+        while True:
+            self.skip_blank(True)
+            if self.i >= len(s):
+                return root
+            if s.startswith("[[", self.i):
+                self.i += 2
+                names = self.name()
+                if not s.startswith("]]", self.i):
+                    self.fail("expected ]]")
+                self.i += 2
+                self.end_of_line()
+                cur = self.table(root, names, True)
+            elif s[self.i] == "[":
+                self.i += 1
+                names = self.name()
+                if not s.startswith("]", self.i):
+                    self.fail("expected ]")
+                self.i += 1
+                self.end_of_line()
+                cur = self.table(root, names, False)
+            else:
+                m = _BARE_KEY.match(s, self.i)
+                if not m:
+                    self.fail("expected a key")
+                self.i = m.end()
+                self.skip_blank(False)
+                if not s.startswith("=", self.i):
+                    self.fail("expected = after key %r" % m.group())
+                self.i += 1
+                self.skip_blank(False)
+                key_pos = self.i
+                if m.group() in cur:
+                    self.fail("key %r defined twice" % m.group(), key_pos)
+                cur[m.group()] = self.value()
+                self.end_of_line()
+
+
+def parse_toml_subset(text):
+    return _Parser(text).parse()
+
+
+# -- turning parsed data into a Config
+def _expect(cond, key, what):
+    if not cond:
+        raise ConfigError("%s: expected %s" % (key, what))
+
+
+def _str_list(value, key):
+    _expect(isinstance(value, list)
+            and all(isinstance(x, str) for x in value), key,
+            "a list of strings")
+    return list(value)
+
+
+def _regexes(value, key):
+    out = _str_list(value, key)
+    for rx in out:
+        try:
+            re.compile(rx)
+        except re.error as e:
+            raise ConfigError("%s: bad regex %r (%s)" % (key, rx, e))
+    return out
+
+
+def _int_value(value, key):
+    _expect(isinstance(value, int) and not isinstance(value, bool), key,
+            "an integer")
+    return value
+
+
+def _watch(raw, n):
+    where = "watch #%d" % n
+    _expect(isinstance(raw, dict), where, "a table")
+    for k in raw:
+        if k not in _WATCH_KEYS:
+            raise ConfigError("%s: unknown key %r" % (where, k))
+    for k in ("label", "paths", "warn", "red"):
+        if k not in raw:
+            raise ConfigError("%s: missing %r" % (where, k))
+    _expect(isinstance(raw["label"], str), where + " label", "a string")
+    paths = raw["paths"]
+    if isinstance(paths, str):
+        paths = [paths]
+    paths = _str_list(paths, where + " paths")
+    for k in ("fix", "cmd"):
+        _expect(isinstance(raw.get(k, ""), str), where + " " + k, "a string")
+    return Watch(raw["label"], [os.path.expanduser(p) for p in paths],
+                 parse_size(raw["warn"], where + " warn"),
+                 parse_size(raw["red"], where + " red"),
+                 raw.get("fix", ""), raw.get("cmd", ""))
+
+
+def _build(data):
+    for k in data:
+        if k not in _TOP_KEYS:
+            raise ConfigError("unknown key %r" % k)
+    if "roots" in data:
+        roots = [os.path.expanduser(r) for r in _str_list(data["roots"], "roots")]
+    else:
+        roots = [r for r in (os.path.expanduser(p) for p in DEFAULT_ROOTS)
+                 if os.path.isdir(r)]
+    port = data.get("port_range", [3000, 9999])
+    _expect(isinstance(port, list) and len(port) == 2
+            and all(isinstance(p, int) and not isinstance(p, bool)
+                    for p in port) and 0 < port[0] <= port[1] <= 65535,
+            "port_range", "[low, high] with 1 <= low <= high <= 65535")
+    thresholds = dict(DEFAULT_THRESHOLDS)
+    raw_th = data.get("thresholds", {})
+    _expect(isinstance(raw_th, dict), "thresholds", "a table")
+    for k, v in raw_th.items():
+        if k not in DEFAULT_THRESHOLDS:
+            raise ConfigError("thresholds: unknown key %r" % k)
+        thresholds[k] = (parse_size(v, "thresholds.log_bytes")
+                         if k == "log_bytes" else _int_value(v, "thresholds." + k))
+    agents = dict(DEFAULT_AGENT_PATTERNS)
+    raw_agents = data.get("agents", {})
+    _expect(isinstance(raw_agents, dict), "agents", "a table")
+    for name, rx in raw_agents.items():
+        agents[name] = _regexes([rx] if isinstance(rx, str) else rx,
+                                "agents." + name)[0]
+    pct = _int_value(data.get("mem_floor_pct", 15), "mem_floor_pct")
+    _expect(0 <= pct <= 100, "mem_floor_pct", "a percentage from 0 to 100")
+    raw_watch = data.get("watch", [])
+    _expect(isinstance(raw_watch, list), "watch", "[[watch]] tables")
+    return Config(
+        roots=roots,
+        agent_patterns=agents,
+        test_patterns=(_regexes(data["test_patterns"], "test_patterns")
+                       if "test_patterns" in data
+                       else list(DEFAULT_TEST_PATTERNS)),
+        server_patterns=(_regexes(data["server_patterns"], "server_patterns")
+                         if "server_patterns" in data
+                         else list(DEFAULT_SERVER_PATTERNS)),
+        port_range=(port[0], port[1]),
+        thresholds=thresholds,
+        disabled=set(_str_list(data.get("disabled", []), "disabled")),
+        watches=[_watch(w, n + 1) for n, w in enumerate(raw_watch)],
+        idle_default=parse_size(data.get("idle_default", "0.8GB"),
+                                "idle_default"),
+        tests_default=parse_size(data.get("tests_default", "3GB"),
+                                 "tests_default"),
+        disk_floor=(parse_size(data["disk_floor"], "disk_floor")
+                    if "disk_floor" in data else None),
+        mem_floor_pct=pct)
+
+
+def load_config(path=None):
+    """Defaults when there is no file; ConfigError when the file is bad."""
+    if path is None:
+        path = os.environ.get("HOST_HEADROOM_CONFIG") or os.path.expanduser(
+            "~/.config/host-headroom/config.toml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return _build({})
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError("%s: cannot read (%s)" % (path, e))
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = None
+    try:
+        data = tomllib.loads(text) if tomllib else parse_toml_subset(text)
+    except ConfigError as e:
+        raise ConfigError("%s: %s" % (path, e))
+    except ValueError as e:  # tomllib.TOMLDecodeError
+        raise ConfigError("%s: %s" % (path, e))
+    return _build(data)
+
+
 # ------------------------------------------------------------------ cli
 def main(argv=None):
     return 0  # placeholder; Task 8 replaces it
