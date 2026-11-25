@@ -1391,22 +1391,57 @@ def check_logs(cfg):
                  sum(s for _, s in big), "disk")
 
 
-def check_test_dbs(probe, cfg):
+_UNSET = object()
+_WT_DB = re.compile(r"_wt_(.+?)(?:_\d+)?$")
+
+
+def _leftover_dbs(dbs, wts):
+    """Names of test DBs whose worktree (wt-<topic>) no longer exists."""
+    alive = {os.path.basename(w.path).replace("-", "_") for w in wts}
+    gone = []
+    for name, size in dbs:
+        m = _WT_DB.search(name)
+        if m and "wt_" + m.group(1) not in alive:
+            gone.append((name, size))
+    return gone
+
+
+def check_test_dbs(probe, cfg, wts=_UNSET):
+    """wts: an already-made list_worktrees() result (None = couldn't list)."""
     if not probe.which("psql"):
         return None                      # Postgres is optional
     out = probe.run(["psql", "-w", "-d", "postgres", "-Atqc", "select datname, pg_database_size(datname) "
                      "from pg_database where datname like '%test%'"])
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
-    sizes = []
+    dbs = []
     for line in out.splitlines():
-        _, _, n = line.rpartition("|")
+        name, _, n = line.rpartition("|")
         if n.strip().isdigit():
-            sizes.append(int(n))
-    n, total = len(sizes), sum(sizes)
-    status = "warn" if n > 20 else "ok"
+            dbs.append((name.strip(), int(n)))
+    dbs.sort(key=lambda t: (-t[1], t[0]))
+    n, total = len(dbs), sum(sz for _, sz in dbs)
+    has_wt = any(_WT_DB.search(name) for name, _ in dbs)
+    if wts is _UNSET:
+        wts = list_worktrees(probe, cfg.roots) if has_wt and cfg.roots else None
+    gone = _leftover_dbs(dbs, wts) if wts is not None else []
+    status = "warn" if gone or n > 20 else "ok"
+    if gone:
+        why = "%d leftover test databases (their worktree is gone): %s" % (
+            len(gone), ", ".join(nm for nm, _ in gone[:8]))
+        if len(gone) > 8:
+            why += ", +%d more" % (len(gone) - 8)
+        return Check("test_dbs", "Test databases", "disk", status,
+                     "%d · %s GB" % (n, _gb1(total)), why,
+                     "Drop the databases whose worktree is gone.",
+                     "\n".join("dropdb --if-exists " + shlex.quote(nm) for nm, _ in gone),
+                     sum(sz for _, sz in gone), "disk")
     why = ("%d test databases is a lot; drop the ones no worktree uses" % n
            if n > 20 else "%d test databases" % n)
+    if dbs:
+        why += ": " + ", ".join(nm for nm, _ in dbs[:3])
+    if has_wt and wts is None:
+        why += " (couldn't list worktrees, so none are called leftover)"
     return Check("test_dbs", "Test databases", "disk", status,
                  "%d · %s GB" % (n, _gb1(total)), why)
 
@@ -1818,7 +1853,8 @@ def readings(probe, cfg, cache=None, now=None):
         ("disk", lambda: check_disk(probe, env, cfg)),
         ("worktrees", lambda: check_worktrees(probe, cfg, procs, wts)),
         ("logs", lambda: check_logs(cfg)),
-        ("test_dbs", lambda: check_test_dbs(probe, cfg)),
+        ("test_dbs", lambda: check_test_dbs(probe, cfg, wts) if _on(cfg, "worktrees")
+         else check_test_dbs(probe, cfg)),
         ("chrome_copies", lambda: check_chrome_copies(probe)),
         ("leftovers", lambda: check_leftovers(probe)),
         ("agent_files", check_agent_files),

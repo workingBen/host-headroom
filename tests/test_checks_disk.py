@@ -441,6 +441,43 @@ class Others(TempCase):
                          [os.path.join(self.tmp, "org", "repo"),
                           os.path.join(self.tmp, "plain")])
 
+    def _pg(self, out):
+        class Pg(Probe):
+            def which(self, name):
+                return "/bin/psql"
+            def run(self, cmd, timeout=5):
+                return out
+        return Pg()
+
+    def _wt(self, name):
+        return hh.Worktree("/code/app/" + name, "b", [], 0, True, True, False, "/code/app")
+
+    def test_test_dbs_names_leftovers_of_gone_worktrees(self):
+        out = ("app_test|1000\napp_test_wt_gone|5000\napp_test_wt_gone_2|3000\n"
+               "app_test_wt_alive|9000\n")
+        c = check_test_dbs(self._pg(out), cfg(), wts=[self._wt("wt-alive")])
+        self.assertEqual(c.status, "warn")
+        self.assertIn("2 leftover test databases (their worktree is gone): "
+                      "app_test_wt_gone, app_test_wt_gone_2", c.why)
+        self.assertNotIn("app_test_wt_alive", c.why)
+        self.assertEqual(c.fix and c.cmd.splitlines(),
+                         ["dropdb --if-exists app_test_wt_gone",
+                          "dropdb --if-exists app_test_wt_gone_2"])
+        self.assertEqual(c.frees, 8000)
+
+    def test_test_dbs_worktrees_unlisted_claims_no_leftovers(self):
+        out = "app_test_wt_gone|5000\n"
+        c = check_test_dbs(self._pg(out), cfg(), wts=None)
+        self.assertEqual(c.status, "ok")
+        self.assertEqual(c.cmd, "")
+        self.assertIn("couldn't list worktrees", c.why)
+
+    def test_test_dbs_ok_names_largest_three(self):
+        out = "a_test|1\nb_test|4\nc_test|3\nd_test|2\n"
+        c = check_test_dbs(self._pg(out), cfg(), wts=[])
+        self.assertIn("b_test, c_test, d_test", c.why)
+        self.assertNotIn("a_test", c.why)
+
 
 if __name__ == "__main__":
     unittest.main()
