@@ -5,10 +5,16 @@ Read-only, standard library only. Sections: probe, env, readings, config,
 checks, verdict, outputs, guards, cli.
 """
 import dataclasses
+import glob
 import os
 import re
+import shlex
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 GB = 1024 ** 3
 
@@ -45,6 +51,10 @@ class Probe:
             return os.readlink(path)
         except (OSError, ValueError):
             return None
+
+    def which(self, name):
+        """Path of an executable on PATH, or None."""
+        return shutil.which(name)
 
     def cpu_count(self):
         return os.cpu_count() or 1
@@ -974,6 +984,333 @@ def check_orphans(procs, agents, cfg):
                  "work was left running after its agent exited",
                  "\n".join(lines), "; ".join("kill %d" % p.pid for p, _, _ in roots),
                  sum(m for _, m, _ in roots), "memory")
+
+
+# ---------------------------------------------------------- disk checks
+_IGNORED_DIRS = {"log", "tmp", "node_modules", ".git", "dist", "build", "coverage"}
+_IGNORED_REL = {"app/assets/builds"}
+
+
+def _walk_files(path, skip_ignored=False):
+    """Yield (stat, error) for every file under path; never follows symlinks."""
+    stack = [(path, "")]
+    while stack:
+        top, rel = stack.pop()
+        try:
+            with os.scandir(top) as it:
+                entries = list(it)
+        except OSError:
+            yield None, True
+            continue
+        for e in entries:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    sub = (rel + "/" + e.name).lstrip("/")
+                    if skip_ignored and (e.name in _IGNORED_DIRS or sub in _IGNORED_REL):
+                        continue
+                    stack.append((e.path, sub))
+                else:
+                    yield e.stat(follow_symlinks=False), False
+            except OSError:
+                yield None, True
+
+
+def size_of(paths):
+    """(bytes, partial) under paths. Unreadable paths are skipped, partial=True."""
+    total, partial = 0, False
+    for path in paths:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            partial = True
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            total += st.st_size
+            continue
+        for st, err in _walk_files(path):
+            partial = partial or err
+            total += st.st_size if st else 0
+    return total, partial
+
+
+def _last_edit(path):
+    """Newest file mtime, ignoring log/ tmp/ node_modules/ .git/ and build folders."""
+    newest = 0.0
+    for st, _ in _walk_files(path, skip_ignored=True):
+        if st:
+            newest = max(newest, st.st_mtime)
+    if not newest:
+        try:
+            newest = os.stat(path).st_mtime
+        except OSError:
+            pass
+    return newest
+
+
+def _sized(paths):
+    """(bytes, note, partial); the note says when some folders couldn't be read."""
+    total, partial = size_of(paths)
+    return total, (" (some folders couldn't be read)" if partial else ""), partial
+
+
+def _dq(path):
+    return '"%s"' % re.sub(r'(["\\$`])', r"\\\1", path)
+
+
+def _mine(path):
+    try:
+        return os.lstat(path).st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def disk_free(probe, env):
+    """Free bytes on the machine's main volume, or None."""
+    data = "/System/Volumes/Data"
+    path = data if probe.platform == "darwin" and probe.exists(data) else "/"
+    try:
+        s = os.statvfs(path)
+    except OSError:
+        return None
+    return s.f_bavail * s.f_frsize
+
+
+def check_disk(probe, env, cfg):
+    free = disk_free(probe, env)
+    if free is None:
+        return _unknown("disk", "Disk space", "disk space", "disk")
+    floor = disk_floor_for(cfg, env)
+    if free < floor:
+        status, why = "red", "under the %s GB floor for a new agent's installs and logs" % _gb0(floor)
+    elif free < 2 * floor:
+        status, why = "warn", "free space is within twice the %s GB floor" % _gb0(floor)
+    else:
+        status, why = "ok", "well above the %s GB floor" % _gb0(floor)
+    return Check("disk", "Disk space", "disk", status, "%s GB free" % _gb1(free), why)
+
+
+def procs_in(path, procs, probe):
+    """Processes whose working folder is inside path (cwd looked up on demand)."""
+    base = os.path.realpath(path)
+    found = []
+    for p in procs:
+        if p.cwd is None and not getattr(p, "_cwd_tried", False):
+            fill_cwd(probe, p)
+            p._cwd_tried = True
+        if not p.cwd:
+            continue
+        cwd = os.path.realpath(p.cwd)
+        if cwd == base or cwd.startswith(base.rstrip(os.sep) + os.sep):
+            found.append(p)
+    return found
+
+
+@dataclasses.dataclass
+class Worktree:
+    path: str
+    branch: str
+    size: int
+    log_size: int
+    busy: list
+    last_edit: float
+    merged: bool
+    clean: bool
+    stale: bool
+    repo: str = ""
+
+
+def _repos(roots):
+    seen = []
+    for root in roots:
+        root = os.path.expanduser(root)
+        for cand in [root] + sorted(glob.glob(os.path.join(glob.escape(root), "*"))):
+            if os.path.isdir(os.path.join(cand, ".git")) and cand not in seen:
+                seen.append(cand)
+    return seen
+
+
+def _default_branch(probe, repo):
+    ref = (probe.run(["git", "-C", repo, "symbolic-ref", "--short",
+                      "refs/remotes/origin/HEAD"]) or "").strip()
+    if ref:
+        return ref[7:] if ref.startswith("origin/") else ref
+    for name in ("main", "master"):
+        if probe.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
+                      "refs/heads/" + name]):
+            return name
+    return None
+
+
+def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
+    """Linked worktrees under roots with a verdict; None if git can't list them."""
+    now = time.time() if now is None else now
+    out = []
+    for repo in _repos(roots):
+        text = probe.run(["git", "-C", repo, "worktree", "list", "--porcelain"])
+        if text is None:
+            return None
+        default = _default_branch(probe, repo)
+        merged_out = probe.run(["git", "-C", repo, "branch", "--merged", default]) if default else None
+        merged_set = {ln.strip().lstrip("*+ ").strip() for ln in (merged_out or "").splitlines()}
+        for block in text.strip().split("\n\n")[1:]:
+            info = dict(ln.partition(" ")[::2] for ln in block.splitlines())
+            path = info.get("worktree")
+            if not path:
+                continue
+            branch = info.get("branch", "").replace("refs/heads/", "")
+            status = probe.run(["git", "-C", path, "status", "--porcelain"])
+            size = size_of([path])[0]
+            log_size = size_of([os.path.join(path, "log")])[0]
+            busy = procs_in(path, procs, probe)
+            last = _last_edit(path)
+            merged = bool(branch) and branch in merged_set
+            clean = status is not None and status.strip() == ""
+            stale = (merged and clean and not busy
+                     and now - last >= stale_days * 86400)
+            out.append(Worktree(path, branch, size, log_size, busy, last,
+                                merged, clean, stale, repo))
+    return out
+
+
+def check_worktrees(probe, cfg, procs):
+    days = cfg.thresholds["worktree_stale_days"]
+    wts = list_worktrees(probe, cfg.roots, procs, days)
+    if wts is None:
+        return _unknown("worktrees", "Old worktrees", "git worktree", "disk")
+    stale = [w for w in wts if w.stale]
+    if not stale:
+        return Check("worktrees", "Old worktrees", "disk", "ok",
+                     "%d worktrees" % len(wts), "none are merged, clean and idle %d+ days" % days)
+    names = ", ".join("%s (merged, clean, idle %d+ days)" % (os.path.basename(w.path), days)
+                      for w in stale)
+    return Check("worktrees", "Old worktrees", "disk", "warn", "%d stale" % len(stale),
+                 "safe to remove: " + names,
+                 "Remove worktrees whose branch is merged and that have no changes.",
+                 "\n".join("git -C %s worktree remove %s" % (shlex.quote(w.repo), shlex.quote(w.path))
+                           for w in stale),
+                 sum(w.size for w in stale), "disk")
+
+
+def check_logs(cfg):
+    limit = cfg.thresholds["log_bytes"]
+    seen, big = set(), []
+    for root in cfg.roots:
+        root = glob.escape(os.path.expanduser(root))
+        for pat in ("log/*.log", "*/log/*.log", "*/*/log/*.log"):
+            for f in sorted(glob.glob(os.path.join(root, pat))):
+                real = os.path.realpath(f)
+                if real in seen or os.path.islink(f):
+                    continue
+                seen.add(real)
+                try:
+                    size = os.stat(f).st_size
+                except OSError:
+                    continue
+                if size > limit:
+                    big.append((f, size))
+    if not big:
+        return Check("logs", "Big logs", "disk", "ok", "none", "no log is over %d MB" % (limit // MB))
+    return Check("logs", "Big logs", "disk", "warn", "%d over %d MB" % (len(big), limit // MB),
+                 ", ".join("%s (%s GB)" % (f, "%.2f" % (s / GB)) for f, s in big),
+                 "Empty the log files you don't need; they grow without limit.",
+                 "\n".join(": > " + shlex.quote(f) for f, _ in big),
+                 sum(s for _, s in big), "disk")
+
+
+def check_test_dbs(probe, cfg):
+    if not probe.which("psql"):
+        return None                      # Postgres is optional
+    out = probe.run(["psql", "-Atqc", "select datname, pg_database_size(datname) "
+                     "from pg_database where datname like '%test%'"])
+    if out is None:
+        return _unknown("test_dbs", "Test databases", "test databases", "disk")
+    sizes = []
+    for line in out.splitlines():
+        _, _, n = line.rpartition("|")
+        if n.strip().isdigit():
+            sizes.append(int(n))
+    n, total = len(sizes), sum(sizes)
+    status = "warn" if n > 20 else "ok"
+    why = ("%d test databases is a lot; drop the ones no worktree uses" % n
+           if n > 20 else "%d test databases" % n)
+    return Check("test_dbs", "Test databases", "disk", status,
+                 "%d · %s GB" % (n, _gb1(total)), why)
+
+
+def _glob_mine(pattern):
+    return [p for p in sorted(glob.glob(pattern)) if _mine(p)]
+
+
+def check_chrome_copies(probe, pattern="/private/var/folders/*/*/X/com.google.Chrome.code_sign_clone"):
+    if probe.platform != "darwin":
+        return None
+    paths = _glob_mine(pattern)
+    total, _, partial = _sized(paths)
+    if not paths:
+        return Check("chrome_copies", "Chrome leftover copies", "disk", "ok", "none",
+                     "no leftover Chrome copies")
+    status = "red" if total > GB else "warn"
+    why = "Chrome left %d copies of itself" % len(paths) + (" (some folders couldn't be read)" if partial else "")
+    return Check("chrome_copies", "Chrome leftover copies", "disk", status,
+                 "%s GB" % _gb1(total), why,
+                 "Quit Chrome, then delete the copies. To stop new ones, start Chrome "
+                 "with --disable-features=MacAppCodeSignClone.",
+                 "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk")
+
+
+def check_leftovers(probe):
+    tmp = tempfile.gettempdir()
+    paths = glob.glob(os.path.join(glob.escape(tmp), "remotion-*"))
+    if probe.platform == "darwin":
+        paths += _glob_mine("/private/var/folders/*/*/T/remotion-*")
+    paths = sorted({os.path.realpath(p) for p in paths})
+    total, note, partial = _sized(paths)
+    home = os.path.expanduser("~")
+    pw = [p for p in (os.path.join(home, "Library/Caches/ms-playwright"),
+                      os.path.join(home, ".cache/ms-playwright")) if os.path.isdir(p)]
+    pw_size = size_of(pw)[0]
+    why = "%d Remotion render folders" % len(paths) + note
+    if pw:
+        why += "; Playwright browsers use %s GB (for information)" % _gb1(pw_size)
+    status = "red" if total > 2 * GB else "warn" if total > 500 * MB else "ok"
+    if partial and status == "ok":
+        status = "unknown"
+    return Check("leftovers", "Render leftovers", "disk", status, "%s GB" % _gb1(total), why,
+                 "Delete old render folders once no render is running." if status != "ok" else "",
+                 'rm -rf "$TMPDIR"/remotion-*' if status in ("warn", "red") else "",
+                 total if status in ("warn", "red") else 0, "disk")
+
+
+def check_agent_files():
+    home, tmp = os.path.expanduser("~"), tempfile.gettempdir()
+    paths = [os.path.join(home, ".claude"), os.path.join(home, ".codex")]
+    paths += glob.glob(os.path.join(glob.escape(tmp), "claude-*"))
+    total, note, partial = _sized([p for p in paths if os.path.exists(p)])
+    status = "warn" if total > 8 * GB else "ok"
+    if partial and status == "ok":
+        status = "unknown"
+    return Check("agent_files", "Agent files", "disk", status, "%s GB" % _gb1(total),
+                 "~/.claude, ~/.codex and scratch folders hold %s GB%s" % (_gb1(total), note),
+                 "Lower Claude Code's cleanupPeriodDays setting so old sessions are removed sooner."
+                 if status == "warn" else "")
+
+
+def check_watches(cfg):
+    checks = []
+    for w in cfg.watches:
+        paths = []
+        for pat in w.paths:
+            paths += glob.glob(os.path.expanduser(pat))
+        total, note, partial = _sized(paths)
+        status = "red" if total > w.red_bytes else "warn" if total > w.warn_bytes else "ok"
+        if partial and status == "ok":
+            status = "unknown"
+        why = "%s uses %s GB%s" % (w.label, _gb1(total), note)
+        flagged = status in ("warn", "red")
+        checks.append(Check("watch:" + w.label, w.label, "disk", status, "%s GB" % _gb1(total),
+                            why, w.fix if flagged else "", w.cmd if flagged else "",
+                            total if flagged else 0, "disk" if flagged else ""))
+    return checks
 
 
 # ------------------------------------------------------------------ cli
