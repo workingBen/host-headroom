@@ -103,6 +103,14 @@ class MacAvailable(unittest.TestCase):
         self.assertEqual(v.kind, "room")
         self.assertGreaterEqual(v.idle_fit, 2)
 
+    def test_file_backed_below_speculative_counts_no_inactive(self):
+        # file-backed - speculative < 0 must clamp to 0 inactive pages, not
+        # subtract from free + speculative + purgeable.
+        odd = mac_vm_stat(free=50000, inactive=120000, speculative=5000, purgeable=1000,
+                          file=3000, anon=200000)
+        self.assertEqual(read_memory(MacProbe(odd), mac_env()).available,
+                         (50000 + 5000 + 1000) * 4096)
+
     def test_no_file_backed_line_keeps_the_old_sum(self):
         # vm_stat without the File-backed line (the bundled fixture): count all
         # inactive pages, as 1.0.3 did, rather than none.
