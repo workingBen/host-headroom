@@ -32,7 +32,8 @@ class Probe:
     def run(self, cmd, timeout=5):
         """Output of a command, or None if it is missing, fails or times out."""
         try:
-            done = subprocess.run(cmd, capture_output=True, text=True,
+            done = subprocess.run(cmd, capture_output=True, encoding="utf-8",
+                                  errors="replace", stdin=subprocess.DEVNULL,
                                   timeout=timeout, check=False)
         except (OSError, subprocess.SubprocessError, ValueError):
             return None

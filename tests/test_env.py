@@ -59,6 +59,21 @@ class EnvTest(unittest.TestCase):
         self.assertIsNone(p.read("/definitely/not/a/file"))
         self.assertFalse(p.exists("/definitely/not/a/file"))
 
+    def test_probe_run_survives_non_utf8_output(self):
+        # One stray byte in ps output must not read as "ps failed".
+        import sys
+        out = Probe().run([sys.executable, "-c",
+                           "import sys; sys.stdout.buffer.write(b'ok \\xff end\\n')"])
+        self.assertIsNotNone(out)
+        self.assertTrue(out.startswith("ok "))
+        self.assertTrue(out.rstrip().endswith("end"))
+
+    def test_probe_run_does_not_wait_on_stdin(self):
+        import sys
+        out = Probe().run([sys.executable, "-c",
+                           "import sys; print(repr(sys.stdin.read()))"])
+        self.assertEqual(out.strip(), "''")
+
 
 if __name__ == "__main__":
     unittest.main()
