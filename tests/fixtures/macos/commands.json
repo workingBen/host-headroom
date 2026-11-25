@@ -1,0 +1,1 @@
+{"sysctl -n hw.memsize": "8589934592\n", "sysctl -n hw.ncpu": "8\n"}
