@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2
+
+- Render leftovers now name the biggest Remotion folders and their sizes.
+- Test databases from deleted worktrees (`<app>_test_wt_<topic>`) are named, flagged,
+  and come with `dropdb --if-exists` commands. Nothing is called leftover if
+  worktrees can't be listed.
+- Repos one folder deeper (`root/org/repo`) are found when listing worktrees.
+- A process is ignored as host-headroom only when it really is host-headroom,
+  not when a path in its command line merely contains the name.
+
 ## 1.0.1
 
 - `--json` now carries `verdict.footprint_idle` and `verdict.footprint_tests` (bytes):

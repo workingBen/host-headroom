@@ -403,10 +403,49 @@ def fill_cwd(probe, proc):
     return proc.cwd
 
 
+_SELF_NAMES = ("host_headroom.py", "host-headroom", "wt-headroom")
+
+
+_WRAPPERS = ("env", "sh", "bash", "zsh")
+
+
+def _runs_host_headroom(cmd):
+    """True when the program (or the script/module an interpreter runs) is host-headroom."""
+    words = cmd.split()
+    if not words:
+        return False
+    first = os.path.basename(words[0])
+    if first in _SELF_NAMES:
+        return True
+    lead = first.lower()
+    if not (lead.startswith("python") or lead in _WRAPPERS):
+        return False
+    i = 1
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w in ("-X", "-W"):
+            i += 1                       # the option's value
+        elif w == "-m":
+            return i < len(words) and words[i] in ("host_headroom", "host-headroom")
+        elif w == "-c":
+            return False
+        elif w.startswith("-") or ("=" in w and "/" not in w.split("=", 1)[0]):
+            continue                     # option, or VAR=val
+        else:
+            base = os.path.basename(w)
+            if base in _SELF_NAMES:
+                return True
+            low = base.lower()
+            if not (low.startswith("python") or low in _WRAPPERS):
+                return False
+    return False
+
+
 def _is_noise(proc):
     argv0 = os.path.basename(proc.cmd.split(None, 1)[0]) if proc.cmd else ""
     return (proc.pid == os.getpid() or argv0 in _NOT_AGENTS
-            or "host_headroom" in proc.cmd or "host-headroom" in proc.cmd)
+            or _runs_host_headroom(proc.cmd))
 
 
 def _match_agent(proc, agent_patterns):
@@ -1252,14 +1291,36 @@ class Worktree:
         return self._measure("log", os.path.join(self.path, "log"))
 
 
+def _is_repo(path):
+    return os.path.isdir(os.path.join(path, ".git"))
+
+
+def _subdirs(path):
+    """Sorted child directories, skipping hidden ones and node_modules."""
+    found = sorted(glob.glob(os.path.join(glob.escape(path), "*")))
+    return [c for c in found if os.path.isdir(c)
+            and os.path.basename(c) != "node_modules"]
+
+
 def _repos(roots):
-    seen = []
+    """Repos at root, root/*, or root/*/* (only inside a real folder that isn't a repo).
+
+    Deduped by real path, so a symlink alias never lists a repo twice.
+    """
+    seen, out = set(), []
     for root in roots:
         root = os.path.expanduser(root)
-        for cand in [root] + sorted(glob.glob(os.path.join(glob.escape(root), "*"))):
-            if os.path.isdir(os.path.join(cand, ".git")) and cand not in seen:
-                seen.append(cand)
-    return seen
+        cands = [root]
+        for child in _subdirs(root):
+            cands.append(child)
+            if not _is_repo(child) and not os.path.islink(child):
+                cands.extend(_subdirs(child))
+        for cand in cands:
+            real = os.path.realpath(cand)
+            if _is_repo(cand) and real not in seen:
+                seen.add(real)
+                out.append(cand)
+    return out
 
 
 def _default_branch(probe, repo):
@@ -1374,22 +1435,87 @@ def check_logs(cfg):
                  sum(s for _, s in big), "disk")
 
 
-def check_test_dbs(probe, cfg):
+_UNSET = object()
+_WT_DB = re.compile(r"^(.+?)_test_wt_(.+)$")
+
+
+def _leftover_dbs(dbs, wts, repos, roots=()):
+    """(leftover, not_judged) test DBs.
+
+    The app prefix only decides WHETHER a DB is judged (it must match a scanned
+    repo's folder name). Once judged, it is alive if its topic, with or without a
+    trailing _N, names a linked worktree of ANY scanned repo, or a wt-<topic>
+    folder exists beside a listed worktree or at most one level under a root.
+    Doubt means not leftover.
+    """
+    apps = {os.path.basename(r).replace("-", "_") for r in repos}
+    alive = {os.path.basename(r).replace("-", "_") for r in repos}
+    alive |= {os.path.basename(w.path).replace("-", "_") for w in wts}
+    parents = {os.path.dirname(w.path) for w in wts}
+    for root in roots:
+        root = os.path.expanduser(root)
+        parents.add(root)
+        parents.update(_subdirs(root))
+    gone, unjudged = [], []
+    for name, size in dbs:
+        m = _WT_DB.match(name)
+        if not m:
+            continue
+        if m.group(1) not in apps:
+            unjudged.append((name, size))
+            continue
+        topic = m.group(2)
+        topics = {topic, re.sub(r"_\d+$", "", topic)}
+        if any("wt_" + t in alive for t in topics):
+            continue
+        folders = {"wt-" + t.replace("_", "-") for t in topics} | {"wt-" + t for t in topics}
+        if any(os.path.isdir(os.path.join(d, f)) for d in parents for f in folders):
+            continue
+        gone.append((name, size))
+    return gone, unjudged
+
+
+def check_test_dbs(probe, cfg, wts=_UNSET):
+    """wts: an already-made list_worktrees() result (None = couldn't list)."""
     if not probe.which("psql"):
         return None                      # Postgres is optional
     out = probe.run(["psql", "-w", "-d", "postgres", "-Atqc", "select datname, pg_database_size(datname) "
                      "from pg_database where datname like '%test%'"])
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
-    sizes = []
+    dbs = []
     for line in out.splitlines():
-        _, _, n = line.rpartition("|")
+        name, _, n = line.rpartition("|")
         if n.strip().isdigit():
-            sizes.append(int(n))
-    n, total = len(sizes), sum(sizes)
-    status = "warn" if n > 20 else "ok"
+            dbs.append((name.strip(), int(n)))
+    dbs.sort(key=lambda t: (-t[1], t[0]))
+    n, total = len(dbs), sum(sz for _, sz in dbs)
+    has_wt = any(_WT_DB.match(name) for name, _ in dbs)
+    repos = _repos(cfg.roots) if has_wt else []
+    if wts is _UNSET:
+        wts = list_worktrees(probe, cfg.roots) if repos else None
+    if not repos:
+        wts = None                       # nothing scanned: can't call anything gone
+    gone, unjudged = _leftover_dbs(dbs, wts, repos, cfg.roots) if wts is not None else ([], [])
+    status = "warn" if gone or n > 20 else "ok"
+    if gone:
+        why = "%d leftover test database%s (their worktree is gone): %s" % (
+            len(gone), "" if len(gone) == 1 else "s", ", ".join(nm for nm, _ in gone[:8]))
+        if len(gone) > 8:
+            why += ", +%d more" % (len(gone) - 8)
+        return Check("test_dbs", "Test databases", "disk", status,
+                     "%d · %s GB" % (n, _gb1(total)), why,
+                     "Drop the databases whose worktree is gone.",
+                     "\n".join("dropdb --if-exists " + shlex.quote(nm) for nm, _ in gone),
+                     sum(sz for _, sz in gone), "disk")
     why = ("%d test databases is a lot; drop the ones no worktree uses" % n
            if n > 20 else "%d test databases" % n)
+    if dbs:
+        why += ": " + ", ".join(nm for nm, _ in dbs[:3])
+    if has_wt and wts is None:
+        why += " (couldn't list worktrees, so none are called leftover)"
+    elif unjudged:
+        why += " (%d worktree databases not judged: their repo isn't under roots)" % len(unjudged)
     return Check("test_dbs", "Test databases", "disk", status,
                  "%d · %s GB" % (n, _gb1(total)), why)
 
@@ -1456,13 +1582,27 @@ def check_leftovers(probe):
     paths = glob.glob(os.path.join(glob.escape(tmp), "remotion-*"))
     if probe.platform == "darwin":
         paths += _glob_mine("/private/var/folders/*/*/T/remotion-*")
-    paths = sorted({os.path.realpath(p) for p in paths})
-    total, note, partial = _sized(paths)
+    # Never follow the entry itself: skip symlinks, resolve only the parent folder.
+    paths = sorted({os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
+                    for p in paths if not os.path.islink(p)})
+    sized, partial = [], False
+    for p in paths:
+        n, part = size_of([p])
+        sized.append((n, p))
+        partial = partial or part
+    total = sum(n for n, _ in sized)
+    note = " (some folders couldn't be read)" if partial else ""
     home = os.path.expanduser("~")
     pw = [p for p in (os.path.join(home, "Library/Caches/ms-playwright"),
                       os.path.join(home, ".cache/ms-playwright")) if os.path.isdir(p)]
     pw_size = size_of(pw)[0]
     why = "%d Remotion render folders" % len(paths) + note
+    if paths:
+        ranked = sorted(sized, key=lambda t: (-t[0], t[1]))
+        why += ": " + ", ".join("%s (%s GB)" % (os.path.basename(p), _gb1(n))
+                                for n, p in ranked[:5])
+        if len(ranked) > 5:
+            why += ", +%d more" % (len(ranked) - 5)
     if pw:
         why += "; Playwright browsers use %s GB (for information)" % _gb1(pw_size)
     status = "red" if total > 2 * GB else "warn" if total > 500 * MB else "ok"
@@ -1470,7 +1610,8 @@ def check_leftovers(probe):
         status = "unknown"
     return Check("leftovers", "Render leftovers", "disk", status, "%s GB" % _gb1(total), why,
                  "Delete old render folders once no render is running." if status != "ok" else "",
-                 'rm -rf "$TMPDIR"/remotion-*' if status in ("warn", "red") else "",
+                 "\n".join("rm -rf " + shlex.quote(p) for p in paths)
+                 if status in ("warn", "red") else "",
                  total if status in ("warn", "red") else 0, "disk")
 
 
@@ -1673,7 +1814,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 CACHE_FRESH_SECS = 30 * 60
 
 
@@ -1795,7 +1936,8 @@ def readings(probe, cfg, cache=None, now=None):
         ("disk", lambda: check_disk(probe, env, cfg)),
         ("worktrees", lambda: check_worktrees(probe, cfg, procs, wts)),
         ("logs", lambda: check_logs(cfg)),
-        ("test_dbs", lambda: check_test_dbs(probe, cfg)),
+        ("test_dbs", lambda: check_test_dbs(probe, cfg, wts) if _on(cfg, "worktrees")
+         else check_test_dbs(probe, cfg)),
         ("chrome_copies", lambda: check_chrome_copies(probe)),
         ("leftovers", lambda: check_leftovers(probe)),
         ("agent_files", check_agent_files),
