@@ -1,0 +1,40 @@
+#!/bin/sh
+# wt-headroom: Worktrunk add-on. Run as `wt headroom` or `wt-headroom`.
+# A thin wrapper over host-headroom; it never edits any config.
+set -eu
+
+usage() {
+  cat <<'USAGE'
+Usage: wt headroom [host-headroom options]
+       wt headroom install-hook
+       wt headroom --help
+
+With no arguments, runs host-headroom and prints its answer.
+install-hook prints the Worktrunk hook to paste into your config.
+Any other arguments are passed straight to host-headroom.
+USAGE
+}
+
+case "${1:-}" in
+  -h|--help|help)
+    usage
+    exit 0
+    ;;
+  install-hook)
+    cat <<'TOML'
+# Refuses to remove a worktree something is still running in.
+[pre-remove]
+busy = "host-headroom worktree {{ worktree_path }}"
+TOML
+    exit 0
+    ;;
+esac
+
+if ! command -v host-headroom >/dev/null 2>&1; then
+  echo "wt-headroom: host-headroom is not on your PATH." >&2
+  echo "Install it with: pipx install host-headroom" >&2
+  echo "  (or from a checkout: pipx install .)" >&2
+  exit 127
+fi
+
+exec host-headroom "$@"

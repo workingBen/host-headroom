@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v host-headroom >/dev/null 2>&1 && host-headroom --brief || true",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

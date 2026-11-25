@@ -1,0 +1,15 @@
+{
+  "name": "host-headroom",
+  "owner": {
+    "name": "workingBen",
+    "url": "https://github.com/workingBen"
+  },
+  "description": "Is there room for another AI coding agent on this machine?",
+  "plugins": [
+    {
+      "name": "host-headroom",
+      "source": "./plugin",
+      "description": "Answers whether this machine has room for another AI coding agent, and shows what to fix if not. Read-only."
+    }
+  ]
+}
