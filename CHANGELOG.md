@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+
+- The test-database check waits up to 20 seconds for Postgres instead of 5. On a Mac busy writing files the size query took 12 seconds, and host-headroom reported "couldn't check".
+
 ## 1.0.2
 
 - Render leftovers now name the biggest Remotion folders and their sizes.

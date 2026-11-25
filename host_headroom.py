@@ -1475,12 +1475,18 @@ def _leftover_dbs(dbs, wts, repos, roots=()):
     return gone, unjudged
 
 
+# pg_database_size walks every database's files; on a Mac busy writing to disk
+# it took 12 s (wild run mac8-20261125-2), so the usual 5 s is too short.
+PSQL_TIMEOUT = 20
+
+
 def check_test_dbs(probe, cfg, wts=_UNSET):
     """wts: an already-made list_worktrees() result (None = couldn't list)."""
     if not probe.which("psql"):
         return None                      # Postgres is optional
     out = probe.run(["psql", "-w", "-d", "postgres", "-Atqc", "select datname, pg_database_size(datname) "
-                     "from pg_database where datname like '%test%'"])
+                     "from pg_database where datname like '%test%'"],
+                    timeout=PSQL_TIMEOUT)
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
     dbs = []
@@ -1814,7 +1820,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 CACHE_FRESH_SECS = 30 * 60
 
 
