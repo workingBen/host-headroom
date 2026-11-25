@@ -133,6 +133,17 @@ class AgentsTest(unittest.TestCase):
         ps = "1 0 00:10 1000 0.0 python3 host_headroom.py --agent claude\n"
         self.assertEqual(agents(ps), [])
 
+    def test_noise_is_only_host_headroom_itself(self):
+        from host_headroom import Proc, _is_noise
+        def noise(cmd):
+            return _is_noise(Proc(pid=999999, ppid=1, secs=0, rss=0, cpu=0.0, cmd=cmd))
+        self.assertTrue(noise("python3 /x/host_headroom.py --json"))
+        self.assertTrue(noise("python3 -u /x/host_headroom.py --json"))
+        self.assertTrue(noise("/usr/local/bin/host-headroom --brief"))
+        self.assertTrue(noise("/usr/local/bin/wt-headroom"))
+        self.assertFalse(noise("node /tmp/host-headroom-demo/node_modules/.bin/jest"))
+        self.assertFalse(noise("python3 /tmp/host-headroom-x/run_tests.py"))
+
     def test_names_come_from_pattern_keys(self):
         ps = "1 0 00:10 1000 0.0 /opt/bin/cursor-agent chat\n"
         self.assertEqual(agents(ps)[0].name, "cursor-agent")

@@ -403,10 +403,27 @@ def fill_cwd(probe, proc):
     return proc.cwd
 
 
+_SELF_NAMES = ("host_headroom.py", "host-headroom", "wt-headroom")
+
+
+def _runs_host_headroom(cmd):
+    """True when the program (or the script an interpreter runs) is host-headroom."""
+    words = cmd.split()
+    if not words:
+        return False
+    prog = os.path.basename(words[0])
+    if prog in _SELF_NAMES:
+        return True
+    if prog.startswith("python"):
+        script = next((w for w in words[1:] if not w.startswith("-")), "")
+        return os.path.basename(script) in _SELF_NAMES
+    return False
+
+
 def _is_noise(proc):
     argv0 = os.path.basename(proc.cmd.split(None, 1)[0]) if proc.cmd else ""
     return (proc.pid == os.getpid() or argv0 in _NOT_AGENTS
-            or "host_headroom" in proc.cmd or "host-headroom" in proc.cmd)
+            or _runs_host_headroom(proc.cmd))
 
 
 def _match_agent(proc, agent_patterns):
