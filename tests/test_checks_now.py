@@ -189,6 +189,36 @@ class Orphans(unittest.TestCase):
                  proc(10, 4, "pytest")]
         self.assertEqual(check_orphans(procs, [], cfg()).status, "ok")
 
+    def test_hand_started_work_in_a_terminal_is_not_orphaned(self):
+        # Terminal apps, tmux servers, sshd and editors all have ppid 1; work
+        # under their interactive shell is the user's, not a dead agent's.
+        procs = [proc(2, 1, "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
+                 proc(3, 2, "login -pf alex"), proc(4, 3, "-zsh"),
+                 proc(10, 4, "pytest"), proc(11, 10, "python w"),
+                 proc(20, 4, "ruby bin/rails server")]
+        c = check_orphans(procs, [], cfg())
+        self.assertEqual(c.status, "ok")
+
+    def test_tmux_and_ssh_shells_are_not_orphans(self):
+        procs = [proc(2, 1, "tmux new -s dev"), proc(3, 2, "bash"),
+                 proc(10, 3, "next dev"),
+                 proc(5, 1, "sshd: alex@pts/0"), proc(6, 5, "bash -l"),
+                 proc(30, 6, "cargo test")]
+        self.assertEqual(check_orphans(procs, [], cfg()).status, "ok")
+
+    def test_orphan_through_wrappers_only(self):
+        # sh -c / npm wrappers left at ppid 1 still count as orphaned.
+        procs = [proc(2, 1, "npm exec start-ui"),
+                 proc(3, 2, "node /x/node_modules/.bin/vite"),
+                 proc(7, 1, "/bin/sh -c ./run_checks.sh"), proc(8, 7, "pytest -x")]
+        c = check_orphans(procs, [], cfg())
+        self.assertEqual(c.status, "warn")
+        self.assertEqual(sorted(c.frees_pids), [3, 8])
+
+    def test_unknown_parent_is_not_orphaned(self):
+        procs = [proc(10, 999, "pytest")]
+        self.assertEqual(check_orphans(procs, [], cfg()).status, "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

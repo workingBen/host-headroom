@@ -941,6 +941,24 @@ def check_servers(probe, procs, cfg):
                  {p.pid: p.rss for p, _ in old})
 
 
+_RUNNERS = ("npm", "npx", "yarn", "pnpm")
+
+
+def _is_wrapper(p, cfg):
+    """A parent that only runs something else: a shell running `-c`, a package
+    runner, or a server or test command. Interactive shells are not."""
+    words = p.cmd.split()
+    if not words:
+        return False
+    base = os.path.basename(words[0])
+    if base == "node" and len(words) > 1:
+        base = os.path.basename(words[1])
+    if base in _SHELLS:
+        return base == "env" or "-c" in words[1:]
+    return (base in _RUNNERS or _is_server(p, cfg)
+            or any(re.search(x, p.cmd) for x in cfg.test_patterns))
+
+
 def check_orphans(procs, agents, cfg):
     by_pid = {p.pid: p for p in procs}
     kids = {}
@@ -949,18 +967,19 @@ def check_orphans(procs, agents, cfg):
     agent_pids = {a.proc.pid for a in agents}
 
     def orphaned(p):
-        """True when no agent is above p and the chain reached ppid 1."""
-        seen, up, reparented = {p.pid}, p, False
-        while up is not None:
-            if up.pid in agent_pids and up is not p:
+        """True when p, or p reached through wrapper parents only, has ppid 1.
+        Terminal apps, tmux, sshd and editors also sit at ppid 1, so the walk
+        stops (not orphaned) at an interactive shell or any other parent."""
+        seen, cur = {p.pid}, p
+        while True:
+            if cur.ppid == 1:
+                return True
+            up = by_pid.get(cur.ppid)
+            if (up is None or up.pid in seen or up.pid in agent_pids
+                    or not _is_wrapper(up, cfg)):
                 return False
-            reparented = reparented or up.ppid == 1
-            up = by_pid.get(up.ppid)
-            if up is not None and up.pid in seen:
-                break
-            if up is not None:
-                seen.add(up.pid)
-        return reparented
+            seen.add(up.pid)
+            cur = up
 
     def subtree(p):
         seen, todo, total = set(), [p], 0
