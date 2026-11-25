@@ -221,7 +221,7 @@ class Worktrees(GitCase):
         self.assertEqual((c.status, c.why), (
             "unknown", "couldn't check: which processes are in each worktree (lsof)"))
 
-    def test_bulk_lsof_is_one_call_with_per_pid_fallback(self):
+    def test_bulk_lsof_is_one_call_and_its_failure_is_not_retried_per_pid(self):
         calls = []
         class Mac(Probe):
             platform = "darwin"
@@ -235,14 +235,21 @@ class Worktrees(GitCase):
         got = procs_in("/w/a", procs, Mac())
         self.assertEqual([p.pid for p in got], [6])
         self.assertEqual(len(calls), 1)
-        class Fallback(Probe):
+        # On macOS a failed bulk lsof means "couldn't check", fast: no
+        # per-pid lsof for every process (hundreds of calls).
+        calls.clear()
+        class BulkFails(Probe):
             platform = "darwin"
             def run(self, cmd, timeout=5):
-                if cmd[:3] == ["lsof", "-a", "-d"] and "-p" not in cmd:
-                    return None
-                return "p%s\nfcwd\nn/w/a\n" % cmd[-1] if "-p" in cmd else None
-        procs = [Proc(9, 1, 1, 1, 0, "c")]
-        self.assertEqual(procs_in("/w/a", procs, Fallback()), procs)
+                calls.append(cmd)
+                if "-p" in cmd:
+                    return "p%s\nfcwd\nn/w/a\n" % cmd[-1]
+                return None
+        procs = [Proc(i, 1, 1, 1, 0, "c") for i in range(9, 60)]
+        pr = BulkFails()
+        self.assertEqual(procs_in("/w/a", procs, pr), [])
+        self.assertFalse(hh._cwds_known(procs, pr))
+        self.assertEqual(len(calls), 1)
 
     def test_git_missing_is_unknown(self):
         self.add_wt("wt-x")
@@ -251,6 +258,13 @@ class Worktrees(GitCase):
                 return None
         c = check_worktrees(NoGit(), cfg(roots=[self.root]), self.others)
         self.assertEqual((c.status, c.why), ("unknown", "couldn't check: git worktree"))
+
+    def test_no_roots_is_unknown_not_clean(self):
+        for check in (lambda c: check_worktrees(self.probe, c, []), check_logs):
+            c = check(cfg(roots=[]))
+            self.assertEqual(c.status, "unknown")
+            self.assertIn("no folders to scan", c.why)
+            self.assertIn("config.toml", c.why)
 
     def test_no_repos_is_ok(self):
         c = check_worktrees(self.probe, cfg(roots=[os.path.join(self.tmp, "none")]), [])
@@ -288,9 +302,15 @@ class Others(TempCase):
         class Mac(Probe):
             platform = "darwin"
         c = check_chrome_copies(Mac(), pattern=os.path.join(self.tmp, "*", "X", "com.google.Chrome.code_sign_clone"))
+        self.assertEqual((c.status, c.cmd, c.fix, c.frees), ("ok", "", "", 0))
+        with mock.patch.object(hh, "_sized", return_value=(400 * MB, "", False)):
+            c = check_chrome_copies(Mac(), pattern=os.path.join(self.tmp, "*", "X", "com.google.Chrome.code_sign_clone"))
         self.assertEqual(c.status, "warn")
         self.assertEqual(c.cmd, 'rm -rf "%s"' % clone)
         self.assertIn("MacAppCodeSignClone", c.fix)
+        with mock.patch.object(hh, "_sized", return_value=(2 * GB, "", False)):
+            c = check_chrome_copies(Mac(), pattern=os.path.join(self.tmp, "*", "X", "com.google.Chrome.code_sign_clone"))
+        self.assertEqual((c.status, c.frees), ("red", 2 * GB))
         class Lin(Probe):
             platform = "linux"
         self.assertIsNone(check_chrome_copies(Lin()))
@@ -303,7 +323,7 @@ class Others(TempCase):
 
     def test_leftovers_thresholds(self):
         write(os.path.join(self.tmp, "remotion-abc", "f"), 600 * MB // 1000)
-        with mock.patch("tempfile.gettempdir", return_value=self.tmp), \
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp}), \
                 mock.patch.dict(os.environ, {"HOME": self.tmp}):
             self.assertEqual(check_leftovers(Probe()).status, "ok")
             with mock.patch.object(hh, "size_of", return_value=(GB, False)):
@@ -315,7 +335,7 @@ class Others(TempCase):
 
     def test_agent_files(self):
         write(os.path.join(self.tmp, ".claude", "f"), 100)
-        with mock.patch("tempfile.gettempdir", return_value=self.tmp), \
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp}), \
                 mock.patch.dict(os.environ, {"HOME": self.tmp}):
             c = check_agent_files()
             self.assertEqual((c.status, c.cmd), ("ok", ""))
@@ -323,6 +343,28 @@ class Others(TempCase):
                 c = check_agent_files()
         self.assertEqual(c.status, "warn")
         self.assertIn("cleanupPeriodDays", c.fix)
+
+    def test_checks_never_call_tempfile(self):
+        # gettempdir() writes a probe file; the tool promises to be read-only.
+        with mock.patch("tempfile.gettempdir", side_effect=AssertionError("tempfile")), \
+                mock.patch.dict(os.environ, {"HOME": self.tmp, "TMPDIR": self.tmp}):
+            check_leftovers(Probe())
+            check_agent_files()
+        with mock.patch("tempfile.gettempdir", side_effect=AssertionError("tempfile")), \
+                mock.patch.dict(os.environ, {"HOME": self.tmp}):
+            os.environ.pop("TMPDIR", None)
+            check_leftovers(Probe())
+
+    def test_test_dbs_never_prompts_and_uses_postgres_db(self):
+        seen = []
+        class Pg(Probe):
+            def which(self, name):
+                return "/bin/psql"
+            def run(self, cmd, timeout=5):
+                seen.append(cmd)
+                return ""
+        check_test_dbs(Pg(), cfg())
+        self.assertEqual(seen[0][:5], ["psql", "-w", "-d", "postgres", "-Atqc"])
 
     def test_test_dbs(self):
         class Pg(Probe):

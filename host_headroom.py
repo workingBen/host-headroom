@@ -17,7 +17,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
 GB = 1024 ** 3
@@ -1137,13 +1136,16 @@ def _bulk_cwds(probe):
 
 
 def _fill_cwds(probe, procs):
-    """Fill cwd for every proc not yet looked up: one bulk lsof on macOS."""
+    """Fill cwd for every proc not yet looked up: one bulk lsof on macOS. If
+    that fails, cwds stay unknown (no per-pid lsof for hundreds of processes);
+    elsewhere each cwd is a cheap /proc readlink."""
     todo = [p for p in procs if p.cwd is None and not getattr(p, "_cwd_tried", False)]
-    bulk = _bulk_cwds(probe) if todo and probe.platform == "darwin" else None
+    mac = probe.platform == "darwin"
+    bulk = _bulk_cwds(probe) if todo and mac else None
     for p in todo:
         if bulk is not None:
             p.cwd = bulk.get(p.pid)
-        else:
+        elif not mac:
             fill_cwd(probe, p)
         p._cwd_tried = True
 
@@ -1252,6 +1254,8 @@ def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
 def check_worktrees(probe, cfg, procs, wts=None):
     """wts: an already-made list_worktrees() result, so a full run lists once."""
     days = cfg.thresholds["worktree_stale_days"]
+    if not cfg.roots:
+        return _no_roots("worktrees", "Old worktrees")
     if wts is None:
         wts = list_worktrees(probe, cfg.roots, procs, days)
     if wts is None:
@@ -1273,7 +1277,14 @@ def check_worktrees(probe, cfg, procs, wts=None):
                  sum(w.size for w in stale), "disk")
 
 
+def _no_roots(cid, name):
+    return Check(cid, name, "disk", "unknown", "not checked",
+                 "no folders to scan; set roots in ~/.config/host-headroom/config.toml")
+
+
 def check_logs(cfg):
+    if not cfg.roots:
+        return _no_roots("logs", "Big logs")
     limit = cfg.thresholds["log_bytes"]
     seen, big = set(), []
     for root in cfg.roots:
@@ -1302,7 +1313,7 @@ def check_logs(cfg):
 def check_test_dbs(probe, cfg):
     if not probe.which("psql"):
         return None                      # Postgres is optional
-    out = probe.run(["psql", "-Atqc", "select datname, pg_database_size(datname) "
+    out = probe.run(["psql", "-w", "-d", "postgres", "-Atqc", "select datname, pg_database_size(datname) "
                      "from pg_database where datname like '%test%'"])
     if out is None:
         return _unknown("test_dbs", "Test databases", "test databases", "disk")
@@ -1355,15 +1366,25 @@ def check_chrome_copies(probe, pattern=None, sized=True):
     if not paths:
         return Check("chrome_copies", "Chrome leftover copies", "disk", "ok", "none",
                      "no leftover Chrome copies")
-    status = "red" if total > GB else "warn"
+    status = "red" if total > GB else "warn" if total > 300 * MB else "ok"
     why = "Chrome left %d copies of itself" % len(paths) + (" (some folders couldn't be read)" if partial else "")
+    if status == "ok":
+        if partial:
+            status = "unknown"
+        return Check("chrome_copies", "Chrome leftover copies", "disk", status,
+                     "%s GB" % _gb1(total), why)
     return Check("chrome_copies", "Chrome leftover copies", "disk", status,
                  "%s GB" % _gb1(total), why, _CHROME_FIX,
                  "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk")
 
 
+def _tmpdir():
+    """$TMPDIR or /tmp. Not tempfile.gettempdir(): that writes a probe file."""
+    return os.environ.get("TMPDIR") or "/tmp"
+
+
 def check_leftovers(probe):
-    tmp = tempfile.gettempdir()
+    tmp = _tmpdir()
     paths = glob.glob(os.path.join(glob.escape(tmp), "remotion-*"))
     if probe.platform == "darwin":
         paths += _glob_mine("/private/var/folders/*/*/T/remotion-*")
@@ -1386,7 +1407,7 @@ def check_leftovers(probe):
 
 
 def check_agent_files():
-    home, tmp = os.path.expanduser("~"), tempfile.gettempdir()
+    home, tmp = os.path.expanduser("~"), _tmpdir()
     paths = [os.path.join(home, ".claude"), os.path.join(home, ".codex")]
     paths += glob.glob(os.path.join(glob.escape(tmp), "claude-*"))
     total, note, partial = _sized([p for p in paths if os.path.exists(p)])
