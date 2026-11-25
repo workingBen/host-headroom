@@ -1,8 +1,14 @@
+import json
+import os
+import shutil
+import tempfile
 import unittest
 
+import host_headroom
 from host_headroom import (DEFAULT_AGENT_PATTERNS, DEFAULT_SERVER_PATTERNS,
                            DEFAULT_TEST_PATTERNS, Probe, cwd_of, fill_cwd,
-                           find_agents, processes, test_runs)
+                           find_agents, processes, read_procs_from_proc,
+                           readings, test_runs)
 from tests.fixture_probe import FixtureProbe
 
 MB = 1024 ** 2
@@ -181,3 +187,47 @@ class TestRunsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FIX_PROC = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "fixtures", "proc")
+
+
+class ProcFallbackTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "proc")
+        shutil.copytree(FIX_PROC, self.root)
+        os.symlink("/home/alex/code/myapp", os.path.join(self.root, "42", "cwd"))
+
+    def read(self):
+        return {p.pid: p for p in read_procs_from_proc(self.root, 100, 4096)}
+
+    def test_proc_fallback_reads_fixture(self):
+        p = self.read()[42]
+        self.assertEqual((p.ppid, p.secs, p.rss, p.cpu), (1, 500, 10485760, 0.0))
+        self.assertEqual(p.cmd, "pytest -x")
+        self.assertEqual(p.cwd, "/home/alex/code/myapp")
+
+    def test_proc_fallback_handles_parens_in_comm(self):
+        p = self.read()[43]
+        self.assertEqual((p.ppid, p.secs), (7, 100))
+
+    def test_proc_fallback_skips_vanished_pid(self):
+        self.assertNotIn(44, self.read())
+
+    def test_no_ps_on_linux_uses_proc(self):
+        class NoPs(FixtureProbe):
+            def which(self, name):
+                return None
+        probe = NoPs("linux-host")
+        probe.proc_root = self.root
+        with open(os.path.join(self.root, "42", "cmdline"), "w") as f:
+            f.write("claude\0--resume\0")
+        procs = processes(probe)
+        self.assertIn(42, [p.pid for p in procs])
+        r = readings(probe, host_headroom._build({"roots": [], "disabled": [
+            "leftovers", "agent_files", "chrome_copies"]}), cache={}, now=1795000000.0)
+        self.assertNotIn("couldn't list running processes", r["verdict"]["line"])
+        self.assertIn("claude", json.dumps(r))

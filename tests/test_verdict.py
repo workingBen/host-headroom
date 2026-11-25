@@ -151,6 +151,20 @@ class Verdict(unittest.TestCase):
         self.assertEqual(v.line, "Room for 2 idle sessions, or 0 that runs its tests"
                                  " (estimated: no agents running to measure)")
 
+    def test_json_verdict_carries_footprints(self):
+        import dataclasses
+        c = cfg()
+        v = compute_verdict(mac(16), mem(16 * GB, 8 * GB), BIG_DISK,
+                            [agent(10, int(0.6 * GB)), agent(11, int(1.0 * GB))],
+                            [], [], c, {"largest_test_run": int(2.0 * GB)})
+        d = dataclasses.asdict(v)   # what --json emits as "verdict"
+        self.assertEqual(d["footprint_idle"], int(0.8 * GB))
+        self.assertEqual(d["footprint_tests"], int(2.8 * GB))
+        self.assertIsInstance(d["footprint_idle"], int)
+        v = compute_verdict(mac(16), mem(16 * GB, 8 * GB), BIG_DISK, [], [], [], c, {})
+        self.assertEqual(v.footprint_idle, int(0.8 * GB))
+        self.assertEqual(v.footprint_tests, int(3.8 * GB))
+
     def test_largest_current_run_beats_cache(self):
         a = agent(10, int(0.5 * GB), [run(20, int(1.5 * GB))])
         v = compute_verdict(mac(16), mem(16 * GB, 8 * GB), BIG_DISK,

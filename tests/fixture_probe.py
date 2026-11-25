@@ -16,6 +16,7 @@ FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 class FixtureProbe(Probe):
     def __init__(self, name):
         self.root = os.path.join(FIXTURES, name)
+        self.proc_root = os.path.join(self.root, "fs", "proc")
         with open(os.path.join(self.root, "platform")) as f:
             self.platform = f.read().strip()
         path = os.path.join(self.root, "commands.json")

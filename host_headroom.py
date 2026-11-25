@@ -27,6 +27,7 @@ class Probe:
     """Every reading of the machine goes through here, so tests can fake it."""
 
     platform = "darwin" if sys.platform == "darwin" else "linux"
+    proc_root = "/proc"      # where the Linux process reader looks
 
     def run(self, cmd, timeout=5):
         """Output of a command, or None if it is missing, fails or times out."""
@@ -331,9 +332,56 @@ def _parse_ps_line(line):
         return None
 
 
+def read_procs_from_proc(root="/proc", clk_tck=None, page=None):
+    """Every process, read from a /proc tree (Linux without `ps`).
+
+    Same fields as the `ps` reader; cpu is 0.0 because one read cannot
+    measure it. A process that vanishes mid-read is skipped.
+    """
+    clk_tck = clk_tck or os.sysconf("SC_CLK_TCK")
+    page = page or os.sysconf("SC_PAGE_SIZE")
+    try:
+        with open(os.path.join(root, "uptime")) as f:
+            uptime = float(f.read().split()[0])
+        names = os.listdir(root)
+    except (OSError, ValueError, IndexError):
+        return []
+    procs = []
+    for name in names:
+        if not name.isdigit():
+            continue
+        base = os.path.join(root, name)
+        try:
+            with open(os.path.join(base, "stat"), errors="replace") as f:
+                stat = f.read()
+            # comm may hold spaces and parens: fields start after the last ")"
+            rest = stat.rpartition(")")[2].split()
+            ppid, start = int(rest[1]), int(rest[19])
+            with open(os.path.join(base, "statm")) as f:
+                rss = int(f.read().split()[1]) * page
+            with open(os.path.join(base, "cmdline"), "rb") as f:
+                raw = f.read()
+        except (OSError, ValueError, IndexError):
+            continue
+        cmd = " ".join(a for a in raw.decode("utf-8", "replace").split("\0") if a)
+        if not cmd:              # kernel threads have no cmdline
+            continue
+        try:
+            cwd = os.readlink(os.path.join(base, "cwd"))
+        except (OSError, ValueError):
+            cwd = None
+        procs.append(Proc(int(name), ppid, max(0, int(uptime - start / clk_tck)),
+                          rss, 0.0, cmd, cwd))
+    return procs
+
+
 def processes(probe):
     """Every process, cwd unfilled (see fill_cwd). [] if ps is missing."""
-    out = probe.run(["ps", "-axo", "pid=,ppid=,etime=,rss=,%cpu=,command="])
+    ps_missing = probe.platform != "darwin" and probe.which("ps") is None
+    out = None if ps_missing else probe.run(
+        ["ps", "-axo", "pid=,ppid=,etime=,rss=,%cpu=,command="])
+    if out is None and probe.platform != "darwin":
+        return read_procs_from_proc(probe.proc_root)
     procs = (_parse_ps_line(line) for line in (out or "").splitlines())
     return [p for p in procs if p]
 
@@ -1474,6 +1522,8 @@ class Verdict:
     unknown: list            # what could not be checked
     estimated: bool          # footprints are defaults: no agents to measure
     line: str
+    footprint_idle: int = 0   # bytes per idle session the fit divided by
+    footprint_tests: int = 0  # bytes per session that runs its tests
 
 
 def _median(values):
@@ -1619,11 +1669,11 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     if unknown:
         line = line.rstrip(".") + ". Couldn't check: " + ", ".join(unknown)
     return Verdict(kind, idle_fit, tests_fit, needs, reasons, unknown,
-                   estimated, line)
+                   estimated, line, int(idle_fp), int(tests_fp))
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 CACHE_FRESH_SECS = 30 * 60
 
 

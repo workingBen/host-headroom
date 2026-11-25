@@ -56,7 +56,7 @@ class PluginFilesTest(unittest.TestCase):
     def test_plugin_json(self):
         p = self._load("plugin", ".claude-plugin", "plugin.json")
         self.assertEqual(p["name"], "host-headroom")
-        self.assertEqual(p["version"], "1.0.0")
+        self.assertEqual(p["version"], "1.0.1")
         self.assertEqual(p["license"], "MIT")
 
     def test_marketplace_points_at_plugin(self):
