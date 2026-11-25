@@ -771,6 +771,9 @@ class Check:
     cmd: str = ""            # printed for the user to run; never run here
     frees: int = 0           # bytes the fix would free
     frees_kind: str = ""     # "memory" | "disk"
+    # pid -> bytes freed by stopping it; lets the verdict count a process two
+    # checks both name (a stuck run that is also an extra suite) only once.
+    frees_pids: dict = dataclasses.field(default_factory=dict)
 
 
 def _gb1(n):
@@ -825,7 +828,8 @@ def check_stuck_tests(procs, cfg, probe=None):
                  "%d stuck" % len(stuck),
                  "a test run has been going over %s, so it is probably hung" % _age(limit),
                  "\n".join(lines), "; ".join("kill %d" % r.root.pid for r in stuck),
-                 sum(r.memory for r in stuck), "memory")
+                 sum(r.memory for r in stuck), "memory",
+                 {r.root.pid: r.memory for r in stuck})
 
 
 def check_suites_at_once(procs, env, cfg):
@@ -842,7 +846,8 @@ def check_suites_at_once(procs, env, cfg):
                  "Run one suite at a time; stop " + ", ".join(
                      "`%s` (pid %d)" % (r.root.cmd[:40], r.root.pid) for r in rest),
                  "; ".join("kill %d" % r.root.pid for r in rest),
-                 sum(r.memory for r in rest), "memory")
+                 sum(r.memory for r in rest), "memory",
+                 {r.root.pid: r.memory for r in rest})
 
 
 def _is_server(p, cfg):
@@ -927,7 +932,8 @@ def check_servers(probe, procs, cfg):
     return Check("servers", "Dev servers left running", "now", "warn", value,
                  "a server has been up over %s, likely forgotten" % _age(limit),
                  "\n".join(lines), "; ".join("kill %d" % p.pid for p, _ in old),
-                 sum(p.rss for p, _ in old), "memory")
+                 sum(p.rss for p, _ in old), "memory",
+                 {p.pid: p.rss for p, _ in old})
 
 
 def check_orphans(procs, agents, cfg):
@@ -983,7 +989,8 @@ def check_orphans(procs, agents, cfg):
                  "%d left behind" % len(roots),
                  "work was left running after its agent exited",
                  "\n".join(lines), "; ".join("kill %d" % p.pid for p, _, _ in roots),
-                 sum(m for _, m, _ in roots), "memory")
+                 sum(m for _, m, _ in roots), "memory",
+                 {p.pid: m for p, m, _ in roots})
 
 
 # ---------------------------------------------------------- disk checks
@@ -1414,11 +1421,26 @@ def _suites_phrase(agents, check, env):
     return "%s full test suites are running on %s %s GB machine" % (count, article, size)
 
 
+def _freed(checks):
+    """(memory, disk) bytes freed by these fixes, counting each pid once."""
+    pids, mem, disk = {}, 0, 0
+    for c in checks:
+        if c.frees_kind == "memory" and c.frees_pids:
+            for pid, n in c.frees_pids.items():
+                pids[pid] = max(pids.get(pid, 0), n)
+        elif c.frees_kind == "memory":
+            mem += c.frees
+        elif c.frees_kind == "disk":
+            disk += c.frees
+    return mem + sum(pids.values()), disk
+
+
 def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     """Is there room for another agent? Pure: no probing, no I/O."""
     # Footprints: an idle session is the agent's own memory (no children).
-    rss = [a.proc.rss for a in agents]
-    estimated = not rss
+    # A 0 rss is an unreadable sample, not a free session: leave it out.
+    rss = [a.proc.rss for a in agents if a.proc.rss > 0]
+    estimated = not agents
     idle_fp = max(1, _median(rss) if rss else cfg.idle_default)
     largest = max([cache.get("largest_test_run", 0) or 0] +
                   [r.memory for a in agents for r in a.test_runs])
@@ -1469,42 +1491,42 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
                            if disk_room <= 0 else
                            "not enough disk above the %s GB floor" % _gb0(floor))
 
-    kind, needs = "no_room", []
+    kind, needs, freed = "no_room", [], 0
     if mem_room is not None and disk_room is not None:
         if idle_fit >= 1 and not stops:
             kind = "room"
         else:
-            # Greedy: biggest fixes first; stop at the smallest prefix that fits
-            # one idle session and clears every hard stop.
             cands = sorted([c for c in checks if c.status in ("red", "warn")
                             and c.frees > 0], key=lambda c: c.frees, reverse=True)
-            m, d = mem_room, disk_room
-            for i, c in enumerate(cands):
-                if c.frees_kind == "memory":
-                    m += c.frees
-                elif c.frees_kind == "disk":
-                    d += c.frees
-                prefix = cands[:i + 1]
-                ids = {p.id for p in prefix}
-                # A hard stop clears only when its own check is in the prefix
-                # (swap has no check of its own, so it never clears).
-                if (_fits(idle_fp, m, d, disk_per_agent) >= 1
-                        and all(cid in ids for cid, _ in stops)):
-                    kind, needs = "room_if", prefix
-                    break
+            # Every hard stop must clear, and only its own check clears it
+            # (swap has no check of its own, so it never clears). Seed with
+            # those checks, then add the biggest other fixes until one fits.
+            stop_ids = {cid for cid, _ in stops}
+            chosen = [c for c in cands if c.id in stop_ids]
+            if all(any(c.id == cid for c in chosen) for cid in stop_ids):
+                rest = [c for c in cands if c.id not in stop_ids]
+                while True:
+                    m, d = _freed(chosen)
+                    if _fits(idle_fp, mem_room + m, disk_room + d, disk_per_agent) >= 1:
+                        kind, freed = "room_if", m + d
+                        needs = sorted(chosen, key=lambda c: c.frees, reverse=True)
+                        break
+                    if not rest:
+                        break
+                    chosen.append(rest.pop(0))
 
     if kind == "room":
         line = "Room for %d idle %s, or %d that runs its tests" % (
             idle_fit, "session" if idle_fit == 1 else "sessions", tests_fit)
     elif kind == "room_if":
         line = "Room if you free %s GB: %s" % (
-            _gb1(sum(c.frees for c in needs)), ", ".join(c.name for c in needs))
+            _gb1(freed), ", ".join(c.name for c in needs))
     else:
         line = "No room: " + (reasons[0] if reasons else "no session fits")
     if estimated:
         line += " (estimated: no agents running to measure)"
     if unknown:
-        line += " Couldn't check: " + ", ".join(unknown)
+        line = line.rstrip(".") + ". Couldn't check: " + ", ".join(unknown)
     return Verdict(kind, idle_fit, tests_fit, needs, reasons, unknown,
                    estimated, line)
 

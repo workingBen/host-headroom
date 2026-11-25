@@ -27,8 +27,9 @@ def run(pid, memory, secs=600):
     return TestRun(root, memory, secs, [root])
 
 
-def check(cid, name, status="ok", frees=0, kind="", group="disk"):
-    return Check(cid, name, group, status, "", "", "fix", "cmd", frees, kind)
+def check(cid, name, status="ok", frees=0, kind="", group="disk", pids=None):
+    return Check(cid, name, group, status, "", "", "fix", "cmd", frees, kind,
+                 dict(pids or {}))
 
 
 def worktree(path, size):
@@ -149,7 +150,8 @@ class Verdict(unittest.TestCase):
                             [agent(10, int(0.6 * GB))], [], [dbs], cfg(), {})
         self.assertEqual(v.kind, "room")
         self.assertEqual(v.unknown, ["Test databases"])
-        self.assertTrue(v.line.endswith(" Couldn't check: Test databases"))
+        self.assertTrue(v.line.endswith(
+            "or 0 that runs its tests. Couldn't check: Test databases"))
 
     def test_unknown_memory_is_never_room(self):
         v = compute_verdict(mac(), mem(8 * GB, None), BIG_DISK,
@@ -158,7 +160,7 @@ class Verdict(unittest.TestCase):
                             cfg(), {})
         self.assertEqual(v.kind, "no_room")
         self.assertEqual(v.unknown, ["memory"])
-        self.assertEqual(v.line, "No room: couldn't read memory Couldn't check: memory")
+        self.assertEqual(v.line, "No room: couldn't read memory. Couldn't check: memory")
 
     def test_unknown_disk_is_never_room(self):
         v = compute_verdict(mac(), mem(8 * GB, 6 * GB), None,
@@ -173,6 +175,64 @@ class Verdict(unittest.TestCase):
         self.assertEqual(v.kind, "no_room")
         self.assertEqual(v.reasons[0], "swap is over 90% full")
         self.assertIn("couldn't read memory or disk", v.reasons)
+
+    def test_overlapping_stops_count_a_shared_run_once(self):
+        # Stuck run A (1 GB) is not the largest, so the suites check stops it
+        # too. Killing A frees 1 GB once, not twice: nothing fits.
+        a_run, b_run = run(20, GB, secs=3 * 3600 + 60), run(30, 2 * GB)
+        stuck = check("stuck_tests", "Stuck test runs", "red", GB, "memory",
+                      "now", {20: GB})
+        suites = check("suites_at_once", "Test suites at once", "red", GB,
+                       "memory", "now", {20: GB})
+        v = compute_verdict(mac(), mem(8 * GB, GB // 5), BIG_DISK,
+                            [agent(10, int(0.6 * GB), [a_run, b_run])], [],
+                            [stuck, suites], cfg(), {})
+        self.assertEqual(v.kind, "no_room")
+        self.assertEqual(v.needs, [])
+
+    def test_overlapping_stops_report_deduplicated_total(self):
+        a_run, b_run = run(20, GB, secs=3 * 3600 + 60), run(30, 2 * GB)
+        stuck = check("stuck_tests", "Stuck test runs", "red", GB, "memory",
+                      "now", {20: GB})
+        suites = check("suites_at_once", "Test suites at once", "red", GB,
+                       "memory", "now", {20: GB})
+        # room -0.2 GB; killing A once frees 1 GB -> 0.8 GB -> one 0.6 GB session.
+        v = compute_verdict(mac(), mem(8 * GB, GB), BIG_DISK,
+                            [agent(10, int(0.6 * GB), [a_run, b_run])], [],
+                            [stuck, suites], cfg(), {})
+        self.assertEqual(v.kind, "room_if")
+        self.assertEqual(v.line, "Room if you free 1.0 GB: "
+                                 "Stuck test runs, Test suites at once")
+
+    def test_stop_check_comes_before_a_bigger_unneeded_fix(self):
+        stuck_run = run(20, GB // 10, secs=3 * 3600 + 60)
+        stuck = check("stuck_tests", "Stuck test runs", "red", GB // 10,
+                      "memory", "now", {20: GB // 10})
+        chrome = check("chrome_copies", "Chrome leftover copies", "red", 5 * GB, "disk")
+        v = compute_verdict(mac(16), mem(16 * GB, 12 * GB), BIG_DISK,
+                            [agent(10, int(0.6 * GB), [stuck_run])], [],
+                            [chrome, stuck], cfg(), {})
+        self.assertEqual(v.kind, "room_if")
+        self.assertEqual(v.needs, [stuck])
+        self.assertEqual(v.line, "Room if you free 0.1 GB: Stuck test runs")
+
+    def test_unknown_disk_with_a_memory_fix_stays_no_room(self):
+        server = check("servers", "Dev servers", "warn", 4 * GB, "memory", "now",
+                       {40: 4 * GB})
+        v = compute_verdict(mac(), mem(8 * GB, GB), None,
+                            [agent(10, int(0.6 * GB))], [], [server], cfg(), {})
+        self.assertEqual(v.kind, "no_room")
+        self.assertEqual(v.needs, [])
+
+    def test_zero_rss_samples_are_ignored(self):
+        v = compute_verdict(mac(), mem(8 * GB, 3 * GB), BIG_DISK,
+                            [agent(10, 0), agent(11, int(0.6 * GB))], [], [],
+                            cfg(), {"largest_test_run": int(2.3 * GB)})
+        self.assertEqual(v.idle_fit, 3)  # median of [0.6 GB], not of [0, 0.6]
+        v = compute_verdict(mac(), mem(8 * GB, 3 * GB), BIG_DISK,
+                            [agent(10, 0)], [], [], cfg(), {})
+        self.assertEqual(v.idle_fit, 2)  # idle default 0.8 GB
+        self.assertFalse(v.estimated)
 
     def test_container_uses_limit_not_host(self):
         env = Env("container", "Container, 6 GB limit (host has 64 GB)",

@@ -67,6 +67,7 @@ class StuckTests(unittest.TestCase):
         self.assertEqual(c.cmd, "kill 10")
         self.assertEqual(c.frees, GB + GB // 2)
         self.assertEqual(c.frees_kind, "memory")
+        self.assertEqual(c.frees_pids, {10: GB + GB // 2})
         self.assertIn("/work/app", c.fix)
 
     def test_several_join(self):
@@ -88,6 +89,7 @@ class Suites(unittest.TestCase):
         self.assertEqual(c.status, "red")
         self.assertEqual(c.frees, GB)
         self.assertEqual(c.frees_kind, "memory")
+        self.assertEqual(c.frees_pids, {20: GB})
 
     def test_two_suites_on_64gb_ok(self):
         self.assertEqual(check_suites_at_once(self.procs, env(64), cfg()).status, "ok")
@@ -116,6 +118,7 @@ class Servers(unittest.TestCase):
         self.assertEqual(c.cmd, "kill 100")
         self.assertEqual(c.frees, GB // 2)
         self.assertEqual(c.frees_kind, "memory")
+        self.assertEqual(c.frees_pids, {100: GB // 2})
 
     def test_linux_ss(self):
         procs = [proc(100, 1, "rails server", secs=50000)]
@@ -169,6 +172,7 @@ class Orphans(unittest.TestCase):
         self.assertEqual((c.id, c.status), ("orphans", "warn"))
         self.assertEqual(c.cmd, "kill 10")
         self.assertEqual(c.frees, 2 * GB)
+        self.assertEqual(c.frees_pids, {10: 2 * GB})
 
     def test_orphan_server(self):
         procs = [proc(10, 1, "next dev")]
