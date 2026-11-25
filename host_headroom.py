@@ -166,6 +166,7 @@ class Memory:
     swap_used: int            # bytes; 0 when unreadable
     pressure: "int | None"    # macOS level 1/2/4; None elsewhere or unreadable
     oom_kills: int            # OOM-killer count so far; 0 when unreadable
+    compressor: int = 0       # macOS: bytes of RAM the compressor occupies; 0 elsewhere
 
 
 def _kv(text):
@@ -181,7 +182,8 @@ def _kv(text):
     return out
 
 
-def _vm_stat_available(text):
+def _vm_stat_pages(text):
+    """(page size, {line name: pages}) from vm_stat output; page 0 if unreadable."""
     page = 0
     pages = {}
     for line in (text or "").splitlines():
@@ -193,6 +195,16 @@ def _vm_stat_available(text):
             val = val.strip().rstrip(".")
             if val.isdigit():
                 pages[name.strip()] = int(val)
+    return page, pages
+
+
+def _vm_stat_compressor(text):
+    page, pages = _vm_stat_pages(text)
+    return page * pages.get("Pages occupied by compressor", 0)
+
+
+def _vm_stat_available(text):
+    page, pages = _vm_stat_pages(text)
     if not page or "Pages free" not in pages:
         return None
     free, spec = pages["Pages free"], pages.get("Pages speculative", 0)
@@ -241,9 +253,11 @@ def _container_available(probe, host_mem):
 def read_memory(probe, env):
     """Current memory readings for this environment. Never raises."""
     total, available, pressure, oom = env.mem_total, None, None, 0
-    swap_total = swap_used = 0
+    swap_total = swap_used = compressor = 0
     if env.kind == "macos":
-        available = _vm_stat_available(probe.run(["vm_stat"]))
+        vm_stat = probe.run(["vm_stat"])
+        available = _vm_stat_available(vm_stat)
+        compressor = _vm_stat_compressor(vm_stat)
         swap_total, swap_used = _swap_macos(probe.run(["sysctl", "vm.swapusage"]))
         pressure = _int(probe.run(
             ["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]))
@@ -260,7 +274,7 @@ def read_memory(probe, env):
             oom = (_kv(probe.read("/sys/fs/cgroup/memory.events")).get("oom_kill")
                    or _kv(probe.read("/sys/fs/cgroup/memory/memory.oom_control"))
                    .get("oom_kill", 0))
-    return Memory(total, available, swap_total, swap_used, pressure, oom)
+    return Memory(total, available, swap_total, swap_used, pressure, oom, compressor)
 
 
 # ------------------------------------------------------------ processes
@@ -1747,6 +1761,22 @@ def _freed(checks):
     return mem + sum(pids.values()), disk
 
 
+# macOS: when the compressor already occupies this share of RAM, a new agent's
+# memory comes from compressing (or swapping) even more, so the safety floor
+# rises. Wild run mac8-20261125-4 false "room": occupied 1.91 GiB of 8 GiB (24%).
+COMPRESSOR_HEAVY_PCT = 20
+COMPRESSED_FLOOR_PCT = 25
+
+
+def _mem_floor_pct(env, mem, total, cfg):
+    """(floor percent, True when raised because memory is heavily compressed)."""
+    if (env.kind == "macos" and total
+            and mem.compressor * 100 >= total * COMPRESSOR_HEAVY_PCT
+            and COMPRESSED_FLOOR_PCT > cfg.mem_floor_pct):
+        return COMPRESSED_FLOOR_PCT, True
+    return cfg.mem_floor_pct, False
+
+
 def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     """Is there room for another agent? Pure: no probing, no I/O."""
     # Footprints: an idle session is the agent's own memory (no children).
@@ -1759,8 +1789,9 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     tests_fp = idle_fp + (largest if largest > 0 else cfg.tests_default)
 
     total = mem.total or env.mem_total   # the container limit inside a container
+    floor_pct, compressed = _mem_floor_pct(env, mem, total, cfg)
     mem_room = (None if mem.available is None
-                else mem.available - total * cfg.mem_floor_pct // 100)
+                else mem.available - total * floor_pct // 100)
     floor = disk_floor_for(cfg, env)
     disk_room = None if disk_free is None else disk_free - floor
     # Per-agent disk cost: median worktree size. The spec also adds the median
@@ -1797,9 +1828,10 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
             u for u in ("memory", "disk") if u in unknown))
     else:
         if mem_room < idle_fp:
-            reasons.append("memory is below the %d%% safety floor" % cfg.mem_floor_pct
-                           if mem_room <= 0 else
-                           "not enough memory above the %d%% safety floor" % cfg.mem_floor_pct)
+            reasons.append(("memory is below the %d%% safety floor" % floor_pct
+                            if mem_room <= 0 else
+                            "not enough memory above the %d%% safety floor" % floor_pct)
+                           + (" (memory is already heavily compressed)" if compressed else ""))
         if disk_room < disk_per_agent:
             reasons.append("disk is below the %s GB floor" % _gb0(floor)
                            if disk_room <= 0 else

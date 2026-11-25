@@ -88,7 +88,9 @@ class MacAvailable(unittest.TestCase):
                             hh._build({"roots": []}), {})
         self.assertEqual(v.idle_fit, 0)
         self.assertNotEqual(v.kind, "room")
-        self.assertIn("not enough memory above the 15% safety floor", v.reasons)
+        # the compressor occupies 24% of RAM, so the raised 25% floor applies
+        self.assertIn("memory is below the 25% safety floor "
+                      "(memory is already heavily compressed)", v.reasons)
 
     def test_idle_mac_with_file_backed_inactive_still_has_room(self):
         idle = mac_vm_stat(free=600000, active=400000, inactive=300000, speculative=20000,
@@ -116,6 +118,78 @@ class MacAvailable(unittest.TestCase):
         # inactive pages, as 1.0.3 did, rather than none.
         old = mac_vm_stat(free=50000, inactive=120000, speculative=5000, purgeable=10000)
         self.assertEqual(read_memory(MacProbe(old), mac_env()).available, 185000 * 4096)
+
+
+def _agent(rss=RUN4_FOOTPRINT):
+    return Agent(Proc(10, 1, 600, rss, 1.0, "claude", "/x"), "claude",
+                 [], [], [], [], rss, False)
+
+
+def _verdict(mem, env=None):
+    return compute_verdict(env or mac_env(), mem, 200 * GB, [_agent()], [], [],
+                           hh._build({"roots": []}), {})
+
+
+class HeavyCompressor(unittest.TestCase):
+    """When the compressor already occupies a large share of RAM, a new agent's
+    memory comes from compressing even more: the floor rises from 15% to 25%."""
+
+    RUN4_OCCUPIED = 499866 * 4096          # 1.91 GiB, 24% of 8 GiB
+    # report.json's own reading in run 4 (old rule, 2,508,574,720 B) with only
+    # 0.45 GiB of it anonymous inactive: the reviewer's counter-case.
+    COUNTER_AVAILABLE = 2508574720 - int(0.45 * GB)
+
+    def test_reads_compressor_occupancy_from_vm_stat(self):
+        mem = read_memory(MacProbe(RUN4_VM_STAT), mac_env())
+        self.assertEqual(mem.compressor, self.RUN4_OCCUPIED)
+
+    def test_counter_case_would_be_room_without_the_guard(self):
+        mem = Memory(8 * GB, self.COUNTER_AVAILABLE, 2 * GB, 644 * MB, 1, 0)
+        self.assertEqual(_verdict(mem).kind, "room")
+
+    def test_counter_case_is_no_room_with_run4_compressor(self):
+        mem = Memory(8 * GB, self.COUNTER_AVAILABLE, 2 * GB, 644 * MB, 1, 0,
+                     compressor=self.RUN4_OCCUPIED)
+        v = _verdict(mem)
+        self.assertEqual(v.idle_fit, 0)
+        self.assertNotEqual(v.kind, "room")
+        self.assertIn("memory is below the 25% safety floor "
+                      "(memory is already heavily compressed)", v.reasons)
+
+    def test_run4_snapshot_is_no_room_with_clear_margin(self):
+        mem = read_memory(MacProbe(RUN4_VM_STAT), mac_env())
+        v = _verdict(mem)
+        self.assertEqual(v.idle_fit, 0)
+        self.assertNotEqual(v.kind, "room")
+
+    def test_threshold_is_twenty_percent_of_ram(self):
+        self.assertEqual((hh.COMPRESSOR_HEAVY_PCT, hh.COMPRESSED_FLOOR_PCT), (20, 25))
+        avail = int(2.5 * GB)   # room 1.3 GiB at 15%, 0.5 GiB at 25%
+        twenty = -(-8 * GB * 20 // 100)   # 20% of 8 GiB, rounded up to a whole byte
+        under = Memory(8 * GB, avail, 2 * GB, 0, 1, 0, compressor=twenty - 4096)
+        at = Memory(8 * GB, avail, 2 * GB, 0, 1, 0, compressor=twenty)
+        self.assertEqual(_verdict(under).kind, "room")
+        self.assertEqual(_verdict(at).idle_fit, 0)
+
+    def test_idle_mac_with_small_compressor_still_has_room(self):
+        idle = mac_vm_stat(free=600000, active=400000, inactive=300000, speculative=20000,
+                           wired=400000, purgeable=5000, file=500000, anon=220000,
+                           stored=100000, occupied=40000)
+        v = _verdict(read_memory(MacProbe(idle), mac_env()))
+        self.assertEqual(v.kind, "room")
+        self.assertGreaterEqual(v.idle_fit, 2)
+
+    def test_linux_ignores_the_compressor(self):
+        linux = Env("linux", "Linux", 8 * GB, 8 * GB, 8)
+        mem = Memory(8 * GB, int(2.5 * GB), 2 * GB, 0, None, 0, compressor=4 * GB)
+        self.assertEqual(_verdict(mem, linux).kind, "room")
+
+    def test_a_higher_configured_floor_wins(self):
+        c = hh._build({"roots": [], "mem_floor_pct": 40})
+        mem = Memory(8 * GB, int(4.0 * GB), 2 * GB, 0, 1, 0, compressor=2 * GB)
+        v = compute_verdict(mac_env(), mem, 200 * GB, [_agent()], [], [], c, {})
+        # 40% floor = 3.2 GiB, room 0.8 GiB: 1 fits (25% would give 2)
+        self.assertEqual(v.idle_fit, 1)
 
 
 class MemoryTest(unittest.TestCase):

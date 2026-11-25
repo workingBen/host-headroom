@@ -3,6 +3,7 @@
 ## 1.0.4
 
 - On a Mac, available memory no longer counts inactive memory that isn't backed by files. That memory can only be compressed or swapped out, so counting it made host-headroom say "room" on a busy 8 GB Mac where one more agent pushed memory pressure to warning. Expect smaller (more honest) "room" numbers on Macs that have been running for a while.
+- On a Mac whose memory compressor already takes up 20% or more of RAM, the memory safety floor rises from 15% to 25%. A new agent's memory would come from compressing even more, so the verdict now says "memory is already heavily compressed".
 - The test-database check finds leftover databases even when Postgres is too slow to report their sizes. Names come from a quick query; sizes are a second, best-effort query. If sizing times out, the leftovers and their `dropdb` commands are still listed and the size is shown as unknown. It still waits at most about 20 seconds in total.
 
 ## 1.0.3
