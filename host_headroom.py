@@ -835,6 +835,33 @@ def check_suites_at_once(procs, env, cfg):
                  sum(r.memory for r in rest), "memory")
 
 
+def _is_server(p, cfg):
+    """A dev-server process: matches server_patterns and is not tool noise."""
+    return (not _is_noise(p)
+            and any(re.search(x, p.cmd) for x in cfg.server_patterns))
+
+
+_SHELLS = ("sh", "bash", "zsh", "fish", "dash", "env")
+
+
+def _server_root(p, by_pid, cfg):
+    """The dev-server command that owns listener `p`, or None. Looks at p and
+    its ancestors through shells (npm run dev spawns node), then takes the
+    outermost server-matching ancestor."""
+    cur, found = p, None
+    for _ in range(8):
+        if _is_server(cur, cfg):
+            found = cur
+        up = by_pid.get(cur.ppid)
+        if up is None or up.pid == cur.pid or up.pid <= 1:
+            break
+        base = os.path.basename(up.cmd.split(None, 1)[0]) if up.cmd else ""
+        if not (_is_server(up, cfg) or (found is None and base.lstrip("-") in _SHELLS)):
+            break
+        cur = up
+    return found
+
+
 def _listeners(probe):
     """{pid: [ports]} of TCP listeners, or None when lsof/ss cannot be read."""
     found = {}
@@ -871,15 +898,15 @@ def check_servers(probe, procs, cfg):
     lo, hi = cfg.port_range
     limit = cfg.thresholds["server_secs"]
     by_pid = {p.pid: p for p in procs}
-    old, count = [], 0
+    mine = {}                      # server root pid -> (root, ports)
     for pid in sorted(listeners):
-        ports = sorted(x for x in listeners[pid] if lo <= x <= hi)
-        if not ports:
-            continue
-        count += 1
+        ports = [x for x in listeners[pid] if lo <= x <= hi]
         p = by_pid.get(pid)
-        if p is not None and p.secs > limit:
-            old.append((p, ports))
+        root = _server_root(p, by_pid, cfg) if p is not None and ports else None
+        if root is not None:
+            mine.setdefault(root.pid, (root, set()))[1].update(ports)
+    count = len(mine)
+    old = [(r, sorted(ports)) for r, ports in mine.values() if r.secs > limit]
     value = "%d listening" % count
     if not old:
         return Check("servers", "Dev servers left running", "now", "ok", value,
@@ -929,12 +956,11 @@ def check_orphans(procs, agents, cfg):
         covered.update(c.pid for c in run.procs)
         if orphaned(run.root):
             roots.append((run.root, run.memory, "test run"))
-    hit = lambda c: any(re.search(x, c.cmd) for x in cfg.server_patterns)
     for p in procs:
-        if p.pid in covered or _is_noise(p) or not hit(p):
+        if p.pid in covered or not _is_server(p, cfg):
             continue
         up = by_pid.get(p.ppid)
-        if up is not None and hit(up) and not _is_noise(up):
+        if up is not None and _is_server(up, cfg):
             continue                      # folded into the outer server
         if orphaned(p):
             roots.append((p, subtree(p)[0], "server"))

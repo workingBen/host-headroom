@@ -129,6 +129,27 @@ class Servers(unittest.TestCase):
         probe = FakeProbe("linux", {"ss -ltnpH": SS})
         self.assertEqual(check_servers(probe, procs, cfg()).status, "ok")
 
+    def test_databases_and_system_listeners_are_not_dev_servers(self):
+        out = ("p300\nn127.0.0.1:5432\np301\nn*:7000\n")
+        procs = [proc(300, 1, "/usr/local/bin/postgres -D data", secs=900000),
+                 proc(301, 1, "/System/ControlCenter", secs=900000)]
+        probe = FakeProbe("darwin", {"lsof -nP -iTCP -sTCP:LISTEN -Fpn": out})
+        c = check_servers(probe, procs, cfg())
+        self.assertEqual((c.status, c.cmd, c.frees), ("ok", "", 0))
+        self.assertEqual(c.value, "0 listening")
+
+    def test_child_listener_uses_wrapper_root_age_and_pid(self):
+        out = "p501\nn*:5173\n"
+        procs = [proc(500, 1, "npm run dev", secs=50000),
+                 proc(501, 500, "node /x/server.js", secs=40000)]
+        probe = FakeProbe("darwin", {"lsof -nP -iTCP -sTCP:LISTEN -Fpn": out})
+        c = check_servers(probe, procs, cfg())
+        self.assertEqual((c.status, c.cmd), ("warn", "kill 500"))
+
+    def test_unlisted_pid_not_counted(self):
+        probe = FakeProbe("linux", {"ss -ltnpH": SS})
+        self.assertEqual(check_servers(probe, [], cfg()).value, "0 listening")
+
     def test_missing_tool_is_unknown_not_ok(self):
         c = check_servers(FakeProbe("darwin"), [], cfg())
         self.assertEqual(c.status, "unknown")
