@@ -273,12 +273,23 @@ class Proc:
 
 
 @dataclasses.dataclass
+class TestRun:
+    """One logical test run: the outermost matching process and its subtree."""
+    __test__ = False        # not a unittest/pytest case
+    root: Proc
+    memory: int             # bytes: root plus every descendant, matching or not
+    secs: int               # root's elapsed seconds
+    procs: list             # root first, then descendants
+
+
+@dataclasses.dataclass
 class Agent:
     proc: Proc
     name: str
     children: list          # descendants, stopping at any nested agent
-    tests: list
+    tests: list             # raw matches: wrappers and forked workers included
     servers: list
+    test_runs: list         # TestRun per logical run (matches nested in a match collapse)
     memory: int             # bytes: own + all descendants
     active: bool            # any descendant cpu > 5% or own > 2%
 
@@ -345,6 +356,45 @@ def _match_agent(proc, agent_patterns):
     return None
 
 
+def test_runs(procs, test_patterns, scope=None):
+    """Collapse matching processes into logical runs.
+
+    A match whose ancestor chain (within `scope`, default all of `procs`)
+    holds no other match is a run root; wrappers (`sh -c jest`), chains
+    (bin/ci -> bin/rails test) and forked workers fold into that root.
+    Memory is the sum over the root's whole subtree in `procs`.
+    """
+    scope = procs if scope is None else scope
+    by_pid = {p.pid: p for p in scope}
+    kids = {}
+    for p in procs:
+        kids.setdefault(p.ppid, []).append(p)
+    match = {p.pid: any(re.search(x, p.cmd) for x in test_patterns)
+             and not _is_noise(p) for p in scope}
+    runs = []
+    for p in scope:
+        if not match[p.pid]:
+            continue
+        up, seen, nested = by_pid.get(p.ppid), {p.pid}, False
+        while up is not None and up.pid not in seen:
+            seen.add(up.pid)
+            if match[up.pid]:
+                nested = True
+                break
+            up = by_pid.get(up.ppid)
+        if nested:
+            continue
+        tree, seen, todo = [p], {p.pid}, list(kids.get(p.pid, []))
+        while todo:
+            c = todo.pop()
+            if c.pid not in seen:
+                seen.add(c.pid)
+                tree.append(c)
+                todo.extend(kids.get(c.pid, []))
+        runs.append(TestRun(p, sum(c.rss for c in tree), p.secs, tree))
+    return runs
+
+
 def find_agents(procs, agent_patterns, test_patterns,
                 server_patterns=DEFAULT_SERVER_PATTERNS):
     names = {p.pid: _match_agent(p, agent_patterns) for p in procs}
@@ -369,6 +419,7 @@ def find_agents(procs, agent_patterns, test_patterns,
             p, names[p.pid], found,
             [c for c in found if hit(test_patterns, c)],
             [c for c in found if hit(server_patterns, c)],
+            test_runs(procs, test_patterns, found),
             p.rss + sum(c.rss for c in found),
             p.cpu > 2 or any(c.cpu > 5 for c in found)))
     return agents

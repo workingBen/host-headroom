@@ -2,7 +2,7 @@ import unittest
 
 from host_headroom import (DEFAULT_AGENT_PATTERNS, DEFAULT_SERVER_PATTERNS,
                            DEFAULT_TEST_PATTERNS, Probe, cwd_of, fill_cwd,
-                           find_agents, processes)
+                           find_agents, processes, test_runs)
 from tests.fixture_probe import FixtureProbe
 
 MB = 1024 ** 2
@@ -139,6 +139,44 @@ class AgentsTest(unittest.TestCase):
                     "webpack serve"]:
             self.assertTrue(any(re.search(p, cmd) for p in DEFAULT_SERVER_PATTERNS), cmd)
         self.assertFalse(any(re.search(p, "bin/rails test") for p in DEFAULT_SERVER_PATTERNS))
+
+
+class TestRunsTest(unittest.TestCase):
+    def runs(self, ps):
+        procs = processes(PsProbe(ps))
+        return procs, test_runs(procs, DEFAULT_TEST_PATTERNS)
+
+    def test_ci_chain_with_forked_workers_is_one_run(self):
+        ps = ("1 0 10:00 1000 0.0 claude\n"
+              "2 1 09:00 100 0.0 /bin/zsh\n"
+              "3 2 08:00 1000 1.0 bash -c bin/ci\n"
+              "4 3 08:00 2000 1.0 ruby bin/ci\n"
+              "5 4 07:00 3000 9.0 ruby bin/rails test\n"
+              "6 5 07:00 4000 9.0 ruby bin/rails test\n"
+              "7 5 07:00 5000 9.0 ruby bin/rails test\n"
+              "8 6 06:00 600 0.0 chrome --headless\n")
+        procs, runs = self.runs(ps)
+        self.assertEqual([r.root.pid for r in runs], [3])
+        self.assertEqual(runs[0].memory, (1000 + 2000 + 3000 + 4000 + 5000 + 600) * 1024)
+        self.assertEqual(runs[0].secs, 480)
+        agent = agents(ps)[0]
+        self.assertEqual(len(agent.tests), 5)
+        self.assertEqual([r.root.pid for r in agent.test_runs], [3])
+        self.assertEqual(agent.test_runs[0].memory, runs[0].memory)
+
+    def test_npm_test_is_one_run(self):
+        ps = ("1 0 10:00 1000 0.0 claude\n"
+              "2 1 05:00 500 0.0 sh -c jest\n"
+              "3 2 05:00 7000 20.0 node /Users/alex/code/myapp/node_modules/.bin/jest\n")
+        _, runs = self.runs(ps)
+        self.assertEqual([r.root.pid for r in runs], [2])
+        self.assertEqual(runs[0].memory, 7500 * 1024)
+
+    def test_separate_runs_and_orphans(self):
+        ps = ("1 0 10:00 1000 0.0 pytest a\n"
+              "2 0 10:00 2000 0.0 pytest b\n")
+        _, runs = self.runs(ps)
+        self.assertEqual(sorted(r.root.pid for r in runs), [1, 2])
 
 
 if __name__ == "__main__":
