@@ -1362,6 +1362,153 @@ def check_watches(cfg):
     return checks
 
 
+# --------------------------------------------------------------- verdict
+_HARD_STOPS = ("stuck_tests", "suites_at_once")
+_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven",
+          8: "eight", 9: "nine"}
+
+
+@dataclasses.dataclass
+class Verdict:
+    kind: str                # "room" | "room_if" | "no_room"
+    idle_fit: int
+    tests_fit: int
+    needs: list              # Checks whose fixes make room, biggest first
+    reasons: list            # plain phrases: why it isn't plain "room"
+    unknown: list            # what could not be checked
+    estimated: bool          # footprints are defaults: no agents to measure
+    line: str
+
+
+def _median(values):
+    s = sorted(values)
+    if not s:
+        return None
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) // 2
+
+
+def _fits(fp, mem_room, disk_room, disk_per_agent):
+    if mem_room is None or disk_room is None:
+        return 0
+    return max(0, min(mem_room // fp, disk_room // disk_per_agent))
+
+
+def _stuck_phrase(agents, cfg):
+    limit = cfg.thresholds["stuck_test_secs"]
+    secs = max([r.secs for a in agents for r in a.test_runs if r.secs > limit],
+               default=0)
+    if not secs:
+        return "a test run is stuck"
+    span = "%d h" % (secs // 3600) if secs >= 3600 else "%d min" % (secs // 60)
+    return "a test run has been stuck for " + span
+
+
+def _suites_phrase(agents, check, env):
+    n = sum(len(a.test_runs) for a in agents)
+    m = re.match(r"(\d+)", check.value or "")
+    n = max(n, int(m.group(1)) if m else 0)
+    size = _gb0(env.mem_total)
+    article = "an" if size.startswith("8") or size in ("11", "18") else "a"
+    count = _WORDS.get(n, "several") if n >= 2 else "several"
+    return "%s full test suites are running on %s %s GB machine" % (count, article, size)
+
+
+def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
+    """Is there room for another agent? Pure: no probing, no I/O."""
+    # Footprints: an idle session is the agent's own memory (no children).
+    rss = [a.proc.rss for a in agents]
+    estimated = not rss
+    idle_fp = max(1, _median(rss) if rss else cfg.idle_default)
+    largest = max([cache.get("largest_test_run", 0) or 0] +
+                  [r.memory for a in agents for r in a.test_runs])
+    tests_fp = idle_fp + (largest if largest > 0 else cfg.tests_default)
+
+    total = mem.total or env.mem_total   # the container limit inside a container
+    mem_room = (None if mem.available is None
+                else mem.available - total * cfg.mem_floor_pct // 100)
+    floor = disk_floor_for(cfg, env)
+    disk_room = None if disk_free is None else disk_free - floor
+    # Per-agent disk cost: median worktree size. The spec also adds the median
+    # test-database size, but those sizes aren't passed in here, so that term
+    # is left out; 1 GB when there are no worktrees to measure.
+    disk_per_agent = max(1, _median([w.size for w in worktrees]) or GB)
+
+    unknown = []
+    if mem_room is None:
+        unknown.append("memory")
+    if disk_room is None:
+        unknown.append("disk")
+    unknown += [c.name for c in checks if c.status == "unknown"
+                and not (c.id == "memory" and mem_room is None)
+                and not (c.id == "disk" and disk_room is None)]
+
+    stops = []  # (check id or None, phrase)
+    for c in checks:
+        if c.status == "red" and c.id == "stuck_tests":
+            stops.append((c.id, _stuck_phrase(agents, cfg)))
+        elif c.status == "red" and c.id == "suites_at_once":
+            stops.append((c.id, _suites_phrase(agents, c, env)))
+    if mem.swap_total > 0 and mem.swap_used > 0.9 * mem.swap_total:
+        stops.append((None, "swap is over 90% full"))
+
+    idle_fit = _fits(idle_fp, mem_room, disk_room, disk_per_agent)
+    tests_fit = _fits(tests_fp, mem_room, disk_room, disk_per_agent)
+
+    reasons = [phrase for _, phrase in stops]
+    if mem_room is None or disk_room is None:
+        reasons.append("couldn't read " + " or ".join(
+            u for u in ("memory", "disk") if u in unknown))
+    else:
+        if mem_room < idle_fp:
+            reasons.append("memory is below the %d%% safety floor" % cfg.mem_floor_pct
+                           if mem_room <= 0 else
+                           "not enough memory above the %d%% safety floor" % cfg.mem_floor_pct)
+        if disk_room < disk_per_agent:
+            reasons.append("disk is below the %s GB floor" % _gb0(floor)
+                           if disk_room <= 0 else
+                           "not enough disk above the %s GB floor" % _gb0(floor))
+
+    kind, needs = "no_room", []
+    if mem_room is not None and disk_room is not None:
+        if idle_fit >= 1 and not stops:
+            kind = "room"
+        else:
+            # Greedy: biggest fixes first; stop at the smallest prefix that fits
+            # one idle session and clears every hard stop.
+            cands = sorted([c for c in checks if c.status in ("red", "warn")
+                            and c.frees > 0], key=lambda c: c.frees, reverse=True)
+            m, d = mem_room, disk_room
+            for i, c in enumerate(cands):
+                if c.frees_kind == "memory":
+                    m += c.frees
+                elif c.frees_kind == "disk":
+                    d += c.frees
+                prefix = cands[:i + 1]
+                ids = {p.id for p in prefix}
+                # A hard stop clears only when its own check is in the prefix
+                # (swap has no check of its own, so it never clears).
+                if (_fits(idle_fp, m, d, disk_per_agent) >= 1
+                        and all(cid in ids for cid, _ in stops)):
+                    kind, needs = "room_if", prefix
+                    break
+
+    if kind == "room":
+        line = "Room for %d idle %s, or %d that runs its tests" % (
+            idle_fit, "session" if idle_fit == 1 else "sessions", tests_fit)
+    elif kind == "room_if":
+        line = "Room if you free %s GB: %s" % (
+            _gb1(sum(c.frees for c in needs)), ", ".join(c.name for c in needs))
+    else:
+        line = "No room: " + (reasons[0] if reasons else "no session fits")
+    if estimated:
+        line += " (estimated: no agents running to measure)"
+    if unknown:
+        line += " Couldn't check: " + ", ".join(unknown)
+    return Verdict(kind, idle_fit, tests_fit, needs, reasons, unknown,
+                   estimated, line)
+
+
 # ------------------------------------------------------------------ cli
 def main(argv=None):
     return 0  # placeholder; Task 8 replaces it
