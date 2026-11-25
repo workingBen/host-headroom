@@ -121,6 +121,7 @@ class GitCase(TempCase):
         git("add", "a.txt", cwd=self.repo)
         git("commit", "-q", "-m", "init", cwd=self.repo)
         self.probe = Probe()
+        self.others = [Proc(2, 1, 60, GB, 0.0, "unrelated", cwd=self.tmp)]
 
     def add_wt(self, name, age_days=10, merged=True):
         path = os.path.join(self.root, name)
@@ -151,7 +152,7 @@ class Worktrees(GitCase):
         self.add_wt("wt-unmerged", merged=False)
         dirty = self.add_wt("wt-dirty")
         write(os.path.join(dirty, "scratch.txt"), 5, age_days=10)
-        wts = self.by_name(list_worktrees(self.probe, [self.root]))
+        wts = self.by_name(list_worktrees(self.probe, [self.root], procs=self.others))
         self.assertEqual(set(wts), {"wt-old", "wt-fresh", "wt-unmerged", "wt-dirty"})
         self.assertTrue(wts["wt-old"].stale)
         self.assertFalse(wts["wt-fresh"].stale)
@@ -159,7 +160,7 @@ class Worktrees(GitCase):
         self.assertFalse(wts["wt-unmerged"].merged)
         self.assertFalse(wts["wt-dirty"].clean)
         self.assertFalse(wts["wt-dirty"].stale)
-        c = check_worktrees(self.probe, cfg(roots=[self.root]), [])
+        c = check_worktrees(self.probe, cfg(roots=[self.root]), self.others)
         self.assertEqual(c.status, "warn")
         self.assertIn("wt-old (merged, clean, idle 7+ days)", c.why)
         self.assertNotIn("wt-fresh", c.why)
@@ -181,7 +182,7 @@ class Worktrees(GitCase):
         os.makedirs(os.path.dirname(excl), exist_ok=True)
         with open(excl, "a") as f:
             f.write("log/\nnode_modules/\ntmp/\n")
-        w = self.by_name(list_worktrees(self.probe, [self.root]))["wt-logs"]
+        w = self.by_name(list_worktrees(self.probe, [self.root], procs=self.others))["wt-logs"]
         self.assertTrue(w.clean)
         self.assertTrue(w.stale)
         self.assertGreater(time.time() - w.last_edit, 9 * DAY)
@@ -190,10 +191,10 @@ class Worktrees(GitCase):
     def test_busy_worktree_never_stale(self):
         path = self.add_wt("wt-busy")
         p = Proc(1, 0, 60, GB, 1.0, "agent", cwd=os.path.join(path, "sub"))
-        wts = self.by_name(list_worktrees(self.probe, [self.root], procs=[p]))
+        wts = self.by_name(list_worktrees(self.probe, [self.root], procs=[p] + self.others))
         self.assertEqual(wts["wt-busy"].busy, [p])
         self.assertFalse(wts["wt-busy"].stale)
-        self.assertEqual(check_worktrees(self.probe, cfg(roots=[self.root]), [p]).status, "ok")
+        self.assertEqual(check_worktrees(self.probe, cfg(roots=[self.root]), [p] + self.others).status, "ok")
 
     def test_procs_in_fills_cwd_and_skips_none(self):
         class P(Probe):
@@ -206,12 +207,49 @@ class Worktrees(GitCase):
         pr.platform = "linux"
         self.assertEqual(procs_in("/w/a", [a, b, c], pr), [a])
 
+    def test_unreadable_cwds_means_unknown_never_stale(self):
+        self.add_wt("wt-old")
+        blind = [Proc(2, 1, 60, GB, 0.0, "x", cwd=None)]
+        class NoLsof(Probe):
+            platform = "darwin"
+            def run(self, cmd, timeout=5):
+                return None if cmd[0] == "lsof" else Probe.run(self, cmd, timeout)
+        pr = NoLsof()
+        wts = list_worktrees(pr, [self.root], procs=blind)
+        self.assertFalse(any(w.stale for w in wts))
+        c = check_worktrees(pr, cfg(roots=[self.root]), blind)
+        self.assertEqual((c.status, c.why), (
+            "unknown", "couldn't check: which processes are in each worktree (lsof)"))
+
+    def test_bulk_lsof_is_one_call_with_per_pid_fallback(self):
+        calls = []
+        class Mac(Probe):
+            platform = "darwin"
+            bulk = "p5\nfcwd\n n/x\np5\n".replace(" ", "") + "p6\nfcwd\nn/w/a/x\np7\nfcwd\nn/other\n"
+            def run(self, cmd, timeout=5):
+                calls.append(cmd)
+                if cmd == ["lsof", "-a", "-d", "cwd", "-Fpn"]:
+                    return self.bulk
+                return None
+        procs = [Proc(i, 1, 1, 1, 0, "c") for i in (6, 7, 8)]
+        got = procs_in("/w/a", procs, Mac())
+        self.assertEqual([p.pid for p in got], [6])
+        self.assertEqual(len(calls), 1)
+        class Fallback(Probe):
+            platform = "darwin"
+            def run(self, cmd, timeout=5):
+                if cmd[:3] == ["lsof", "-a", "-d"] and "-p" not in cmd:
+                    return None
+                return "p%s\nfcwd\nn/w/a\n" % cmd[-1] if "-p" in cmd else None
+        procs = [Proc(9, 1, 1, 1, 0, "c")]
+        self.assertEqual(procs_in("/w/a", procs, Fallback()), procs)
+
     def test_git_missing_is_unknown(self):
         self.add_wt("wt-x")
         class NoGit(Probe):
             def run(self, cmd, timeout=5):
                 return None
-        c = check_worktrees(NoGit(), cfg(roots=[self.root]), [])
+        c = check_worktrees(NoGit(), cfg(roots=[self.root]), self.others)
         self.assertEqual((c.status, c.why), ("unknown", "couldn't check: git worktree"))
 
     def test_no_repos_is_ok(self):

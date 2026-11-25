@@ -1089,14 +1089,46 @@ def check_disk(probe, env, cfg):
     return Check("disk", "Disk space", "disk", status, "%s GB free" % _gb1(free), why)
 
 
+def _bulk_cwds(probe):
+    """{pid: cwd} from one lsof call, cached on the probe; None if it fails."""
+    if not hasattr(probe, "_bulk_cwd_map"):
+        out = probe.run(["lsof", "-a", "-d", "cwd", "-Fpn"], timeout=15)
+        cwds = None
+        if out is not None:
+            cwds, pid = {}, None
+            for line in out.splitlines():
+                if line.startswith("p") and line[1:].isdigit():
+                    pid = int(line[1:])
+                elif line.startswith("n") and pid is not None and len(line) > 1:
+                    cwds.setdefault(pid, line[1:])
+        probe._bulk_cwd_map = cwds
+    return probe._bulk_cwd_map
+
+
+def _fill_cwds(probe, procs):
+    """Fill cwd for every proc not yet looked up: one bulk lsof on macOS."""
+    todo = [p for p in procs if p.cwd is None and not getattr(p, "_cwd_tried", False)]
+    bulk = _bulk_cwds(probe) if todo and probe.platform == "darwin" else None
+    for p in todo:
+        if bulk is not None:
+            p.cwd = bulk.get(p.pid)
+        else:
+            fill_cwd(probe, p)
+        p._cwd_tried = True
+
+
+def _cwds_known(procs, probe):
+    """True if any process's folder could be read (else busy can't be known)."""
+    _fill_cwds(probe, procs)
+    return any(p.cwd for p in procs)
+
+
 def procs_in(path, procs, probe):
     """Processes whose working folder is inside path (cwd looked up on demand)."""
     base = os.path.realpath(path)
     found = []
+    _fill_cwds(probe, procs)
     for p in procs:
-        if p.cwd is None and not getattr(p, "_cwd_tried", False):
-            fill_cwd(probe, p)
-            p._cwd_tried = True
         if not p.cwd:
             continue
         cwd = os.path.realpath(p.cwd)
@@ -1109,14 +1141,27 @@ def procs_in(path, procs, probe):
 class Worktree:
     path: str
     branch: str
-    size: int
-    log_size: int
     busy: list
     last_edit: float
     merged: bool
     clean: bool
     stale: bool
     repo: str = ""
+    _sizes: dict = dataclasses.field(default_factory=dict, repr=False)
+
+    def _measure(self, key, path):
+        if key not in self._sizes:
+            self._sizes[key] = size_of([path])[0]
+        return self._sizes[key]
+
+    @property
+    def size(self):
+        """Bytes in the worktree, measured on first use (a walk can take seconds)."""
+        return self._measure("size", self.path)
+
+    @property
+    def log_size(self):
+        return self._measure("log", os.path.join(self.path, "log"))
 
 
 def _repos(roots):
@@ -1144,7 +1189,7 @@ def _default_branch(probe, repo):
 def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
     """Linked worktrees under roots with a verdict; None if git can't list them."""
     now = time.time() if now is None else now
-    out = []
+    out, known = [], None
     for repo in _repos(roots):
         text = probe.run(["git", "-C", repo, "worktree", "list", "--porcelain"])
         if text is None:
@@ -1158,16 +1203,17 @@ def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
             if not path:
                 continue
             branch = info.get("branch", "").replace("refs/heads/", "")
-            status = probe.run(["git", "-C", path, "status", "--porcelain"])
-            size = size_of([path])[0]
-            log_size = size_of([os.path.join(path, "log")])[0]
+            status = probe.run(["git", "--no-optional-locks", "-C", path,
+                                "status", "--porcelain"])
+            if known is None:
+                known = _cwds_known(procs, probe)
             busy = procs_in(path, procs, probe)
             last = _last_edit(path)
             merged = bool(branch) and branch in merged_set
             clean = status is not None and status.strip() == ""
-            stale = (merged and clean and not busy
+            stale = (known and merged and clean and not busy
                      and now - last >= stale_days * 86400)
-            out.append(Worktree(path, branch, size, log_size, busy, last,
+            out.append(Worktree(path, branch, busy, last,
                                 merged, clean, stale, repo))
     return out
 
@@ -1177,6 +1223,9 @@ def check_worktrees(probe, cfg, procs):
     wts = list_worktrees(probe, cfg.roots, procs, days)
     if wts is None:
         return _unknown("worktrees", "Old worktrees", "git worktree", "disk")
+    if wts and not _cwds_known(procs, probe):
+        return _unknown("worktrees", "Old worktrees",
+                        "which processes are in each worktree (lsof)", "disk")
     stale = [w for w in wts if w.stale]
     if not stale:
         return Check("worktrees", "Old worktrees", "disk", "ok",
