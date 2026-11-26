@@ -2207,13 +2207,13 @@ def render_brief(b):
 # ----------------------------------------------------------- html output
 # One self-contained page: verdict, gauges, running now, problems with fixes.
 _CSS = """
-:root{--bg:#f4f6f6;--surface:#fff;--fg:#1d2827;--muted:#56625f;--line:#dfe5e4;
+:root{--bg:#f4f6f6;--surface:#fff;--fg:#1d2827;--muted:#56625f;--label:#36423f;--line:#dfe5e4;
 --accent:#0d9488;--brand:#0071e3;--ok:#15803d;--warn:#b45309;--red:#b91c1c;--unknown:#6b7280;--meter:#e6eceb;
 --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#111716;
---surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--line:#2c3736;--accent:#2dd4bf;--brand:#4ba3ff;--ok:#4ade80;
+--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--label:#c9d3d1;--line:#2c3736;--accent:#2dd4bf;--brand:#4ba3ff;--ok:#4ade80;
 --warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;--meter:#24302e;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#111716;--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;
+:root[data-theme="dark"]{--bg:#111716;--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--label:#c9d3d1;
 --line:#2c3736;--accent:#2dd4bf;--brand:#4ba3ff;--ok:#4ade80;--warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;
 --meter:#24302e;color-scheme:dark}
 *{box-sizing:border-box}
@@ -2227,12 +2227,12 @@ body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:17px
 .verdict b{display:block;font-size:26px;line-height:1.2}.verdict.ok b{color:var(--ok)}.verdict.warn b{color:var(--warn)}.verdict.red b{color:var(--red)}.verdict p{margin:4px 0 0;color:var(--muted)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:18px;margin-top:22px}
 .tile{min-width:0}
-.k{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.k{font-size:14px;font-weight:600;color:var(--label);text-transform:uppercase;letter-spacing:.06em}
 .v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
 .v.ok{color:var(--ok)}.v.warn{color:var(--warn)}.v.red{color:var(--red)}.v.unknown{color:var(--unknown)}
 .meter{height:12px;border-radius:6px;background:var(--meter);overflow:hidden;margin:6px 0}
 .meter i{display:block;height:100%}.keys{font-size:14px;color:var(--muted)}
-h2{font-size:15px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:30px 0 6px}
+h2{font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--label);margin:30px 0 6px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}
 td,th{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
 th{color:var(--muted);font-weight:600}td.n{font-variant-numeric:tabular-nums}tr.kid td:first-child{padding-left:18px;color:var(--muted)}

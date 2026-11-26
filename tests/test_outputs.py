@@ -419,6 +419,14 @@ class Html(unittest.TestCase):
         self.assertNotRegex(page, r"[\U0001F300-\U0001FAFF☀-➿]")  # no emoji
         self.assertRegex(page, r'<button type="button" class="cp" data-cmd="[^"]*"><svg class="ic"')
 
+    def test_labels_are_darker_and_heavier(self):
+        page = self.page()
+        self.assertRegex(page, r"\.k\{[^}]*font-weight:600[^}]*color:var\(--label\)")
+        self.assertRegex(page, r"h2\{[^}]*font-weight:700[^}]*color:var\(--label\)")
+        # a label token in light and both dark blocks, darker than --muted
+        self.assertEqual(len(re.findall(r"--label:#[0-9a-f]{6}", page)), 3)
+        self.assertIn("--label:#36423f", page)
+
     def test_no_colored_rules_between_the_cards(self):
         page = self.page()
         self.assertNotRegex(page, r"\.tile[^{]*\{[^}]*border-top")
