@@ -49,8 +49,9 @@ class StageTest(unittest.TestCase):
         self.assertEqual(self.names[0], "before")
         self.assertEqual(self.names[-1], "after")
         dur = float(re.search(r"const DURATION=([\d.]+)", self.stages["light"]).group(1))
-        self.assertGreaterEqual(dur, 25)
-        self.assertLessEqual(dur, 32)
+        # 5.6 s of intro, 6.5 s per fix, 5 s of end card, whatever the number of fixes
+        expected = 5.6 + 6.5 * (len(self.names) - 1) + 5
+        self.assertLessEqual(abs(dur - expected), 2, (dur, expected))
 
     def test_every_terminal_line_comes_from_the_raw_text(self):
         for theme, page in self.stages.items():
@@ -110,10 +111,11 @@ class StageTest(unittest.TestCase):
         self.assertEqual([s["phrase"] for s in steps],
                          ["stop the stuck test run", "empty the big logs", "stop the old dev servers"])
         self.assertEqual([s["saved"] for s in steps],
-                         ["+1.2 GB memory", "+14.6 GB disk", "+0.6 GB memory"])
-        self.assertEqual([s["savedTile"] for s in steps], [0, 2, 0])     # Memory, Disk, Memory
+                         [["+1.2 GB Memory"], ["+14.6 GB Disk"], ["+0.6 GB Memory"]])
+        self.assertEqual([s["savedTile"] for s in steps], ["Memory free", "Disk free", "Memory free"])
         # after each wipe only the moved bars settle, and only the ones that moved
-        self.assertEqual([[i for i, _, _ in s["settle"]] for s in steps], [[0], [2], [0]])
+        self.assertEqual([[l for l, _, _ in s["settle"]] for s in steps],
+                         [["Memory free"], ["Disk free"], ["Memory free"]])
 
     def test_the_tool_does_not_live_update_so_steps_wipe(self):
         # The old page's numbers are never animated in place: the stage writes no
@@ -124,17 +126,23 @@ class StageTest(unittest.TestCase):
         self.assertNotIn("cell.textContent", page)
 
     def test_savings_heading_is_one_string_in_one_color(self):
+        steps = [hero_stage.step_data(self.texts[k], self.texts[k + 1], self.pages[k],
+                                      self.pages[k + 1]) for k in range(len(self.names) - 1)]
         page = self.stages["light"]
-        for text in re.findall(r'<span class="txt">([^<]*)</span>', page):
-            self.assertRegex(text, r"^\+\d+\.\d GB (memory|disk)$")      # real spaces
-        self.assertEqual(len(re.findall(r'<span class="txt">', page)), len(self.names) - 1)
-        css = re.search(r"\.saved \.txt\{([^}]*)\}", page).group(1)
-        self.assertGreaterEqual(int(re.search(r"font-size:(\d+)px", css).group(1)), 96)
-        self.assertGreaterEqual(int(re.search(r"font-weight:(\d+)", css).group(1)), 750)
-        self.assertNotIn("<b>", re.search(r'<div class="saved".*?</div>', page).group(0))
+        for k, step in enumerate(steps):
+            for line in step["saved"]:
+                self.assertRegex(line, r"^\+\d+\.\d GB (Memory|Disk)$")   # real spaces
+            if step["saved"]:
+                self.assertIn(hero_stage.saved_html(k, step["saved"]), page)
+            else:
+                self.assertNotIn('id="saved%d"' % k, page)
+        self.assertEqual(page.count('<div class="saved"'), sum(1 for s in steps if s["saved"]))
         for theme, color in (("light", "#116b33"), ("dark", "#4ade80")):
-            self.assertIn("color:%s" % color, re.search(r"\.saved \.txt\{([^}]*)\}",
-                                                       self.stages[theme]).group(1))
+            m = re.search(r"\.saved \.txt\{([^}]*)\}", self.stages[theme])
+            self.assertIsNotNone(m, theme)
+            self.assertIn("color:%s" % color, m.group(1))
+            self.assertGreaterEqual(int(re.search(r"font-size:(\d+)px", m.group(1)).group(1)), 96)
+            self.assertGreaterEqual(int(re.search(r"font-weight:(\d+)", m.group(1)).group(1)), 750)
 
     def test_captions_are_big(self):
         css = self.stages["light"]
@@ -153,6 +161,50 @@ class StageTest(unittest.TestCase):
             m = EMOJI.search(page)
             self.assertIsNone(m, "U+%04X" % ord(m.group()) if m else "")
             self.assertIsNone(re.search(r"\b(colour|behaviour|labelled|grey|centre)\b", page, re.I))
+
+
+def _tile(label, gb, width, total, status="ok"):
+    return ('<div class="tile %s"><div class="k">%s</div><div class="v %s">%.1f GB</div>'
+            '<div class="meter" role="img"><i style="width:%d%%;background:var(--%s)"></i></div>'
+            '<div class="keys">of %.1f GB</div></div>' % (status, label, status, gb, width, status, total))
+
+
+def _page(*tiles):
+    return '<div class="tiles">%s</div>' % "".join(_tile(*t) for t in tiles)
+
+
+class SavingsTest(unittest.TestCase):
+    """The real capture can free nothing, both memory and disk, or add a tile."""
+
+    MEM0, DISK0 = ("Memory free", 2.1, 74, 8.0), ("Disk free", 16.2, 94, 256.0)
+
+    def test_a_fix_that_saves_nothing_has_no_heading(self):
+        before = after = _page(self.MEM0, self.DISK0)
+        saved = hero_stage.savings(before, after)
+        self.assertEqual(saved, [])
+        self.assertEqual(hero_stage.saved_lines(saved), [])
+        self.assertIsNone(hero_stage.saved_tile(saved))
+        self.assertEqual(hero_stage.saved_html(0, []), "")
+        self.assertEqual(hero_stage.settles(before, after), [])
+
+    def test_a_fix_that_frees_both_gets_a_line_each_and_flies_to_the_larger(self):
+        before = _page(self.MEM0, self.DISK0)
+        after = _page(("Memory free", 3.1, 61, 8.0), ("Disk free", 18.7, 93, 256.0))
+        saved = hero_stage.savings(before, after)
+        self.assertEqual(hero_stage.saved_lines(saved), ["+1.0 GB Memory", "+2.5 GB Disk"])
+        self.assertEqual(hero_stage.saved_tile(saved), "Disk free")
+        markup = hero_stage.saved_html(1, hero_stage.saved_lines(saved))
+        self.assertEqual(markup.count('<span class="line">'), 2)
+        self.assertIn('<span class="line">+2.5 GB Disk</span>', markup)
+
+    def test_tiles_pair_by_label_when_the_after_page_has_one_more(self):
+        before = _page(self.MEM0, self.DISK0)
+        after = _page(("Memory free", 2.1, 74, 8.0), ("Swap used", 0.5, 25, 2.0),
+                      ("Disk free", 30.8, 88, 256.0))
+        saved = hero_stage.savings(before, after)
+        self.assertEqual(hero_stage.saved_lines(saved), ["+14.6 GB Disk"])
+        self.assertEqual(hero_stage.saved_tile(saved), "Disk free")
+        self.assertEqual(hero_stage.settles(before, after), [["Disk free", 94, 88]])
 
 
 class RawHtmlTest(unittest.TestCase):

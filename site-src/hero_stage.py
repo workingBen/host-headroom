@@ -92,7 +92,8 @@ _TILE = re.compile(
 
 def tiles(page):
     """[(label, status, GB shown, bar width %, total GB)] from a --html page."""
-    return [(k, st, float(v), int(w), float(tot)) for st, k, v, w, tot in _TILE.findall(page)]
+    return [(html.unescape(k), st, float(v), int(w), float(tot))
+            for st, k, v, w, tot in _TILE.findall(page)]
 
 
 def todos(page):
@@ -105,27 +106,42 @@ def todos(page):
     return out
 
 
+def _by_label(before_page, after_page):
+    """[(label, before tile, after tile)] for the tiles on both pages, paired by label,
+    so a tile added or dropped between two runs never shifts the others."""
+    after = {t[0]: t for t in tiles(after_page)}
+    return [(t[0], t, after[t[0]]) for t in tiles(before_page) if t[0] in after]
+
+
+SAVED_KINDS = {"Memory free": "Memory", "Disk free": "Disk"}
+
+
 def savings(before_page, after_page):
-    """What the fix saved, from the two pages' own tiles: [("+1.2 GB", "memory", tile)]."""
-    kinds = {"Memory free": "memory", "Disk free": "disk"}
+    """What the fix saved, from the two pages' own tiles, paired by label:
+    [("+1.2 GB", "Memory", "Memory free", 1.2)]."""
     out = []
-    for i, ((k, _, v0, _, _), (_, _, v1, _, _)) in enumerate(zip(tiles(before_page),
-                                                                tiles(after_page))):
-        if k in kinds and v1 > v0:
-            out.append(("+%.1f GB" % (v1 - v0), kinds[k], i))
+    for label, (_, _, v0, _, _), (_, _, v1, _, _) in _by_label(before_page, after_page):
+        if label in SAVED_KINDS and v1 > v0:
+            out.append(("+%.1f GB" % (v1 - v0), SAVED_KINDS[label], label, round(v1 - v0, 1)))
     return out
 
 
-def saved_heading(saved):
-    """The heading's exact text: "+1.2 GB memory" (several savings join with a dot)."""
-    return " \u00b7 ".join("%s %s" % (amount, kind) for amount, kind, _ in saved)
+def saved_lines(saved):
+    """The heading's exact lines: ["+1.2 GB Memory"]; a fix that frees both memory
+    and disk gets one line each. Empty when the fix freed neither."""
+    return ["%s %s" % (amount, kind) for amount, kind, _, _ in saved]
+
+
+def saved_tile(saved):
+    """The tile the heading flies into: the larger saving's (None: nothing saved)."""
+    return max(saved, key=lambda x: x[3])[2] if saved else None
 
 
 def settles(before_page, after_page):
-    """[[tile, bar % before, bar % after]] for the tiles whose bar moved: after the
-    wipe, the new page's bar eases the last few px into place."""
-    return [[i, w0, w1] for i, ((_, _, _, w0, _), (_, _, _, w1, _))
-            in enumerate(zip(tiles(before_page), tiles(after_page))) if w0 != w1]
+    """[[tile label, bar % before, bar % after]] for the tiles whose bar moved, paired
+    by label: after the wipe, the new page's bar eases the last few px into place."""
+    return [[label, b[3], a[3]] for label, b, a in _by_label(before_page, after_page)
+            if b[3] != a[3]]
 
 
 def step_data(prev_text, next_text, prev_page, next_page):
@@ -135,9 +151,18 @@ def step_data(prev_text, next_text, prev_page, next_page):
     saved = savings(prev_page, next_page)
     return {
         "fix": fix, "phrase": host_headroom._FIX_PHRASE.get(cid, "fix " + name.lower()),
-        "saved": saved_heading(saved), "savedTile": saved[0][2] if saved else None,
+        "saved": saved_lines(saved), "savedTile": saved_tile(saved),
         "settle": settles(prev_page, next_page),
     }
+
+
+def saved_html(k, lines):
+    """Step k's savings heading, or nothing when the fix freed no memory or disk."""
+    if not lines:
+        return ""
+    return ('<div class="saved" id="saved%d"><span class="mask"><span class="txt">%s</span></span>'
+            '<span class="ul"></span></div>' % (k, "".join(
+                '<span class="line">%s</span>' % html.escape(ln) for ln in lines)))
 
 
 # -- terminal screens
@@ -197,9 +222,7 @@ def build_stage(theme="light"):
                    for cid, text in CAPTIONS)
     caps += "".join('<div class="cap low" id="c-step%d">Fix %d of %d: %s.</div>' % (
         k, k + 1, len(steps), html.escape(s["phrase"])) for k, s in enumerate(steps))
-    saved = "".join('<div class="saved" id="saved%d"><span class="mask"><span class="txt">%s</span></span>'
-                    '<span class="ul"></span></div>' % (k, html.escape(s["saved"]))
-                    for k, s in enumerate(steps) if s["saved"])
+    saved = "".join(saved_html(k, s["saved"]) for k, s in enumerate(steps))
     dots = "".join('<i style="background:%s"></i>' % d for d in term_svg.DOTS)
     data = {"steps": steps, "t0": T0, "stepSecs": STEP_SECS, "lh": LH}
     return (
@@ -271,6 +294,7 @@ background:%(acc)s;box-shadow:0 0 22px 6px color-mix(in srgb,%(acc)s 45%%,transp
 background:color-mix(in srgb,%(surf)s 80%%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.3);
 backdrop-filter:blur(24px) saturate(1.3);box-shadow:%(shadow)s;opacity:0;transform-origin:50%% 50%%}
 .saved .mask{display:block;overflow:hidden;padding:4px 6px 10px}
+.saved .line{display:block}
 .saved .txt{display:block;font-size:116px;font-weight:800;letter-spacing:-.035em;line-height:1.02;color:%(save)s}
 .saved .ul{display:block;height:9px;margin:12px 6px 0;border-radius:5px;background:%(save)s;
 transform-origin:0 50%%;transform:scaleX(0)}
@@ -333,10 +357,11 @@ function measure(){
     const docH=d.documentElement.scrollHeight;
     const sy=Math.max(0,Math.min(docH-VH,tr.top+tr.height/2-VH*.5));   // scroll so the fix shows
     const nt=[...n.querySelectorAll('.tile')];
-    const tile=s.savedTile==null?null:nt[s.savedTile];
+    const byLabel=l=>nt.find(t=>t.querySelector('.k').textContent===l);   // pair tiles by label
+    const tile=s.savedTile==null?null:need(byLabel(s.savedTile),'page '+(k+1)+' has no tile '+s.savedTile);
     return {sy,cp:rectIn(cp,sy),todo:rectIn(todo,sy),label:lab,btn:cp,
       to:tile?rectIn(tile.querySelector('.v')):null,toV:tile?tile.querySelector('.v'):null,
-      settle:s.settle.map(([i,w0,w1])=>({bar:nt[i].querySelector('.meter i'),w0,w1})),
+      settle:s.settle.map(([l,w0,w1])=>({bar:need(byLabel(l),'no tile '+l).querySelector('.meter i'),w0,w1})),
       verdict:n.querySelector('.verdict b')};});
   document.querySelectorAll('.saved').forEach(el=>{el.dataset.w=el.offsetWidth;el.dataset.h=el.offsetHeight;});
 }

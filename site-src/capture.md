@@ -74,8 +74,9 @@ the earlier page must have a Copy button for it; the stage and the recorder fail
 otherwise. host-headroom does not live-update, so nothing on the old capture moves:
 each step taps Copy, pastes and runs the fix, runs `host-headroom` again, and then one
 wipe sweeps across both panes to the next capture. A heading with what the fix saved
-(the difference between the two pages' memory and disk tiles, e.g. "+1.2 GB memory")
-lands and flies into the tile that changed.
+(the difference between the two pages' memory and disk tiles, paired by label, e.g.
+"+1.2 GB Memory") lands and flies into the tile that changed. A fix that frees both gets
+a line each and flies to the larger; a fix that frees neither gets no heading.
 The loop is 5.6 s of intro, 6.5 s per step and 5 s of end card.
 
 ## Screenshots (PNG)
