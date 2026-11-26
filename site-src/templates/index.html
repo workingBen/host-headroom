@@ -7,7 +7,7 @@
 <a class="alt" href="#install">Or add it to Claude Code <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
 <ul class="facts"><li>Read-only</li><li>One Python file, no dependencies</li><li>macOS, Linux, containers</li></ul>
 </div>
-<figure class="shot hero-video" id="hero-shot"><div class="term"><video autoplay muted loop playsinline preload="auto" width="1600" height="900" poster="assets/shots/hero-poster.png" aria-label="Side by side: host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 3.6 GB. The dashboard's Copy button copies the printed fix, which empties a 3.6 GB log; run it, ask again, and both say ROOM FOR 2."><source src="assets/shots/hero.mp4" type="video/mp4"><img src="assets/shots/hero.gif" width="960" height="540" alt="host-headroom in the terminal and its web dashboard: ROOM IF YOU FREE 3.6 GB, then after the printed fix, ROOM FOR 2."></video></div>
+<figure class="shot hero-video" id="hero-shot"><div class="term"><video autoplay muted loop playsinline preload="metadata" width="1600" height="900" poster="assets/shots/hero-poster.png" aria-label="Side by side: host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 1.2 GB, because a test run has been stuck for 3 days holding 1.2 GB. The dashboard's Copy button copies the printed fix, kill 4242; run it and ask again, memory free climbs from 2.1 to 3.3 GB, and both say ROOM FOR 3."><source src="assets/shots/hero.mp4" type="video/mp4"><img src="assets/shots/hero.gif" width="960" height="540" alt="host-headroom in the terminal and its web dashboard: ROOM IF YOU FREE 1.2 GB for a stuck test run, then after the printed kill, ROOM FOR 3."></video></div>
 <figcaption class="cap">The same answer in the terminal and the web dashboard, before and after the printed fix. Sample output on a demo Mac; a real capture replaces it before launch.</figcaption></figure>
 </div></header>
 
@@ -19,8 +19,8 @@
 <li><span class="n">2</span><h3>Read the verdict</h3><p>The first line is the answer: room for how many, room once you free something, or no room and why.</p></li>
 <li><span class="n">3</span><h3>Run the printed fix</h3><p>Each problem comes with the exact command, biggest first. Run the ones you agree with, then ask again.</p></li>
 </ol>
-<figure class="shot after"><div class="term"><picture><source srcset="assets/shots/verdict-after-dark.svg" media="(prefers-color-scheme: dark)"><img src="assets/shots/verdict-after-light.svg" width="840" height="340" alt="host-headroom output after the fix: ROOM FOR 2. Two idle sessions, or one that runs its tests. Disk space is still flagged as within twice the 15 GB floor."></picture></div>
-<figcaption class="cap">After the fixes: room for two. Sample output.</figcaption></figure>
+<figure class="shot after"><div class="term"><picture><source srcset="assets/shots/verdict-after-dark.svg" media="(prefers-color-scheme: dark)"><img src="assets/shots/verdict-after-light.svg" width="840" height="296" alt="host-headroom output after the fix: ROOM FOR 3. Three idle sessions, or one that runs its tests. Nothing to fix."></picture></div>
+<figcaption class="cap">After the fix: room for three. Sample output.</figcaption></figure>
 </div></section>
 
 <section id="checks"><div class="wrap">

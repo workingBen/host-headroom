@@ -64,8 +64,10 @@ PLAYWRIGHT=/path/to/node_modules/playwright \
 with `?t=4.6` to freeze a moment), steps it frame by frame in Chromium, and encodes with
 ffmpeg. It refuses a GIF over 5 MB or a poster over 300 KB. `--master` also writes a
 1920x1080 `hero-1080.mp4` for the video edit; keep that out of the repo. The stage
-expects exactly one `$ ` fix line in before.txt (the command it pastes and runs) and a
-dashboard with a Copy button for it.
+expects one or two `$ ` fix lines in before.txt (the commands it pastes and runs) and a
+dashboard with a Copy button for the first; the recorder fails if either is missing.
+Between before and after, the dashboard's numbers and bars move from the before page's
+values to the after page's, changing color where host-headroom's own thresholds fall.
 
 ## Screenshots (PNG)
 
@@ -91,9 +93,12 @@ stand-ins; replace each with the real thing, keeping the file name, then run
 - `docs/assets/shots/raw/before.txt`, `raw/after.txt`, `raw/before.html`, `raw/after.html`:
   a SAMPLE made by `python3 site-src/demo_capture.py docs/assets/shots/raw`, which runs
   host-headroom's own `readings()`, `render_text()` and `render_html()` on canned readings
-  (8 GB Mac with a 256 GB disk, disk under the 15 GB floor, a 3.6 GB log; the printed fix
-  empties it). Replace all four with the real captures (and drop
-  `test_raw_text_is_the_demo_capture` and `test_raw_html_is_the_demo_capture`), then
+  (8 GB Mac with a 256 GB disk; a `bin/rails test` stuck for 3 days holds 1.2 GB, so
+  memory free is 2.1 GB; the printed fix is `kill 4242`, after which it is 3.3 GB and
+  there is room for 3). `tests/test_demo_capture.py` checks that the after numbers are
+  the before numbers plus exactly what the fix frees. Replace all four with the real
+  captures (and drop `test_raw_text_is_the_demo_capture`, `test_raw_html_is_the_demo_capture`
+  and `tests/test_demo_capture.py`), then
   re-render `verdict-before-*`, `verdict-after-*` and `verdict-animated-*` with the
   commands above (tests check all six match the raw text) and re-record the hero.
 - `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the

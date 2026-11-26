@@ -16,7 +16,9 @@ wipe from before to after.
 """
 import argparse
 import html
+import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,7 +31,7 @@ import host_headroom  # noqa: E402
 import term_svg  # noqa: E402
 
 COMMAND = "host-headroom"
-DURATION = 16.0     # one loop, seconds; the beat times live in the script below
+DURATION = 17.0     # one loop, seconds; the beat times live in the script below
 TITLE = "Room for another agent?"
 CAPTIONS = (        # (id, text); when each shows is in the script below
     ("c-same", "Same answer, two views."),
@@ -75,14 +77,14 @@ def _screen(sid, text, prompts_after):
     rows = term_svg._rows(text, 88)
     classes = term_svg._classify(rows)
     verdict = next(i for i, c in enumerate(classes) if c in ("red", "amber", "green"))
-    fixes = set(fix_commands(text))
+    fixes = fix_commands(text)
     out = ['<div class="screen" id="%s">' % sid, _prompt(0, sid + "-p0", COMMAND)]
     for i, ((line, _cont), cls) in enumerate(zip(rows, classes)):
         attrs = ""
         if i == verdict:
             cls, attrs = cls + " verdict", ' id="%s-verdict"' % sid
-        elif line.strip()[2:] in fixes and line.strip().startswith("$ "):
-            cls, attrs = cls + " fixrow", ' id="%s-fix"' % sid
+        elif line.strip().startswith("$ ") and line.strip()[2:] in fixes:
+            cls, attrs = cls + " fixrow", ' id="%s-fix%d"' % (sid, fixes.index(line.strip()[2:]))
         out.append(_row(i + 1, line, cls, ' data-n="%d"%s' % (i, attrs)))
     for n, cmd in enumerate(prompts_after):
         out.append(_prompt(len(rows) + 1 + n, "%s-p%d" % (sid, n + 1), cmd))
@@ -90,13 +92,90 @@ def _screen(sid, text, prompts_after):
     return "".join(out)
 
 
+_TILE = re.compile(
+    r'<div class="tile (\w+)"><div class="k">([^<]*)</div><div class="v \w+">([\d.]+) GB</div>'
+    r'<div class="meter"[^>]*><i style="width:(\d+)%;background:var\(--\w+\)"></i></div>'
+    r'<div class="keys">of ([\d.]+) GB</div></div>')
+_ROW = re.compile(r'<tr( class="kid")?><td>([^<]*)</td><td class=n>([\d.]+) GB</td>')
+_TODO = re.compile(r'<div class="todo \w+"><b>.*?<span>([^<:]+):')
+
+
+def tiles(page):
+    """[(label, status, GB shown, bar width %, total GB)] from a --html page."""
+    return [(k, st, float(v), int(w), float(tot)) for st, k, v, w, tot in _TILE.findall(page)]
+
+
+def _tile_status(label, gb, before):
+    """The status host-headroom's own checks give this tile at `gb` (None: no rule)."""
+    by = {k: (v, tot) for k, _, v, _, tot in before}
+    G = host_headroom.GB
+    if label == "Memory free":
+        swap, swap_total = by.get("Swap used", (0.0, 0.0))
+        mem = host_headroom.Memory(int(by[label][1] * G), int(gb * G), int(swap_total * G),
+                                   int(swap * G), None, 0)
+        return host_headroom.check_memory(mem, None).status
+    if label == "Disk free":
+        env = host_headroom.Env("macos", "", 0, 0, 1)
+        real = host_headroom.disk_free
+        host_headroom.disk_free = lambda probe, env: int(gb * G)
+        try:
+            return host_headroom.check_disk(None, env, host_headroom._build({})).status
+        finally:
+            host_headroom.disk_free = real
+    return None
+
+
+def meter_moves(before_page, after_page):
+    """The tiles whose numbers change, with where each color change falls.
+
+    marks are [fraction of the way from the before value to the after value, status],
+    taken from host-headroom's own check thresholds, so a bar turns green exactly
+    where the tool would call it green."""
+    b, a = tiles(before_page), tiles(after_page)
+    moves = []
+    for i, ((k, st0, v0, w0, _), (k1, st1, v1, w1, _)) in enumerate(zip(b, a)):
+        if k != k1 or (v0, w0, st0) == (v1, w1, st1):
+            continue
+        marks, last = [[0, st0]], st0
+        for n in range(1, 401):
+            f = n / 400
+            st = _tile_status(k, v0 + (v1 - v0) * f, b) if n < 400 else st1
+            st = st or (st0 if f < .5 else st1)
+            if st != last:
+                marks.append([round(f, 4), st])
+                last = st
+        moves.append({"i": i, "from": v0, "to": v1, "wFrom": w0, "wTo": w1, "marks": marks})
+    return moves
+
+
+def row_moves(before_page, after_page):
+    """Running-now rows: memory changes by index, and the rows that are gone."""
+    b, a = _ROW.findall(before_page), _ROW.findall(after_page)
+    agents_b = [(i, float(m)) for i, (kid, _, m) in enumerate(b) if not kid]
+    agents_a = [float(m) for kid, _, m in a if not kid]
+    kids_a = {name for kid, name, _ in a if kid}
+    moves = [{"i": i, "from": m0, "to": m1} for (i, m0), m1 in zip(agents_b, agents_a) if m0 != m1]
+    gone = [i for i, (kid, name, _) in enumerate(b) if kid and name not in kids_a]
+    return {"moves": moves, "gone": gone}
+
+
+def gone_todos(before_page, after_page):
+    """Problem names in the before page that the after page no longer lists."""
+    after = set(_TODO.findall(after_page))
+    return [n for n in _TODO.findall(before_page) if n not in after]
+
+
 def build_stage(theme="light"):
     if theme not in TOKENS:
         raise ValueError("theme must be 'light' or 'dark', got %r" % (theme,))
     before, after = read("before.txt"), read("after.txt")
     fixes = fix_commands(before)
-    if len(fixes) != 1:
-        raise ValueError("the hero runs exactly one printed fix; before.txt has %d" % len(fixes))
+    if len(fixes) not in (1, 2):
+        raise ValueError("the hero runs one or two printed fixes; before.txt has %d" % len(fixes))
+    before_page, after_page = read("before.html"), read("after.html")
+    data = {"fixes": fixes, "tiles": meter_moves(before_page, after_page),
+            "rows": row_moves(before_page, after_page),
+            "gone": gone_todos(before_page, after_page)}
     t, c = TOKENS[theme], term_svg.THEMES[theme]
     css = CSS % dict(t, win=c["win"], bar=c["bar"], border=c["border"], fg=c["fg"],
                      dim=c["dim"], red=c["red"], amber=c["amber"], green=c["green"])
@@ -123,10 +202,11 @@ def build_stage(theme="light"):
         '<div id="end"><div class="lockup">%(mark)s<span>%(cmd)s</span></div>'
         '<div class="end-line">%(end)s</div></div>'
         '<div id="fade"></div></div>'
-        '<script>const DURATION=%(dur)s;%(js)s</script></body></html>\n'
+        '<script>const DURATION=%(dur)s,DATA=%(data)s;%(js)s</script></body></html>\n'
     ) % {
         "theme": theme, "css": css, "dots": dots, "cmd": html.escape(COMMAND),
-        "tb": _screen("tb", before, [fixes[0], COMMAND]), "ta": _screen("ta", after, []),
+        "tb": _screen("tb", before, fixes + [COMMAND]), "ta": _screen("ta", after, []),
+        "data": json.dumps(data, sort_keys=True).replace("</", "<\\/"),
         "frames": frames, "title": html.escape(TITLE), "caps": caps,
         "mark": host_headroom._MARK, "end": html.escape(END_LINE), "dur": DURATION, "js": JS,
     }
@@ -143,13 +223,13 @@ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",
 .pane{position:absolute;top:184px;height:672px;border-radius:16px;overflow:hidden;box-shadow:%(shadow)s}
 #term{left:48px;width:780px;background:%(win)s;border:1px solid %(border)s}
 #dash{left:860px;width:692px;background:%(surf)s}
-.tbar{height:44px;background:%(bar)s;border-bottom:1px solid %(border)s;position:relative;
+.tbar{z-index:2;height:44px;background:%(bar)s;border-bottom:1px solid %(border)s;position:relative;
 display:flex;align-items:center;gap:9px;padding-left:18px}
 .tbar i{width:13px;height:13px;border-radius:50%%;display:block}
 .tbar span{position:absolute;left:0;right:0;text-align:center;font-size:15px;color:%(dim)s;pointer-events:none}
 .screen{position:absolute;left:0;top:0;right:0;bottom:0;background:%(win)s}
 .row{position:absolute;left:28px;height:28px;line-height:28px;white-space:pre;color:%(fg)s;
-font:600 18px/28px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;transform-origin:0 50%%}
+font:600 17px/28px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;transform-origin:0 50%%}
 .row.dim{color:%(dim)s}.row.red{color:%(red)s;font-weight:700}.row.amber{color:%(amber)s;font-weight:700}
 .row.green{color:%(green)s;font-weight:700}
 .row.verdict{font-weight:800}
@@ -169,6 +249,7 @@ letter-spacing:-.035em;line-height:1;transform-origin:0 0}
 .cap{position:absolute;left:50%%;top:52px;white-space:nowrap;font-size:52px;font-weight:750;
 letter-spacing:-.02em;line-height:1.15;padding:14px 38px;border-radius:999px;background:%(surf)s;
 box-shadow:%(shadow)s;opacity:0}
+#c-fix{top:760px}
 #end{position:absolute;left:0;right:0;top:46px;text-align:center;opacity:0}
 .lockup{display:inline-flex;align-items:center;gap:22px;font-size:76px;font-weight:800;letter-spacing:-.03em;line-height:1}
 .lockup .mk{width:92px;height:92px;color:%(ink)s}.lockup .up{color:%(acc)s}
@@ -189,32 +270,59 @@ function K(t,keys,e){e=E[e||'io'];if(t<=keys[0][0])return keys[0][1];
     return v0+(v1-v0)*e((t-t0)/(t1-t0));}}return keys[keys.length-1][1];}
 const W=(t,a,b,fi,fo)=>K(t,[[a-fi,0],[a,1],[b,1],[b+fo,0]],'out');   // window: fade in/out
 const PANE={term:{x:48,y:184},dash:{x:860,y:184}},DK=.8238;
-let M={};  // measured geometry, stage coords at camera rest
+const NF=DATA.fixes.length;
+// Beat 4 timing: paste each fix, run host-headroom again, the fix takes effect.
+const T_PASTE=8.5,T_RUN=T_PASTE+NF*.45+.1,T_FX0=T_PASTE+.5,T_FX1=T_FX0+1.4;
+const T_XF=T_FX1+.15,T_WIPE=T_FX1+.05,A_IN=T_FX1+.55,A_OUT=A_IN+.65;
+const R2=A_OUT+.4,T_END=R2+.95,DUR_FADE=DURATION-.45;
+let M={};  // measured geometry (stage coords at camera rest) and dashboard elements
 
 function type(el,t0,per,t){const cmd=el.dataset.cmd;const n=Math.max(0,Math.min(cmd.length,Math.floor((t-t0)/per)));
   el.textContent=t<t0?'':cmd.slice(0,n);return n>=cmd.length;}
 function cursor(row,on,t){const c=row.querySelector('.cur');c.style.opacity=on&&(Math.floor(t*2.4)%2===0)?1:0;}
-function dashRect(frame,sel){const el=$(frame).contentDocument.querySelector(sel);const r=el.getBoundingClientRect();
+function rectOf(el){const r=el.getBoundingClientRect();
   return {x:PANE.dash.x+r.left*DK,y:PANE.dash.y+r.top*DK,w:r.width*DK,h:r.height*DK,el};}
-function termRect(id){const el=$(id);const w=el.scrollWidth;return {x:PANE.term.x+28,y:PANE.term.y+el.offsetTop,w,h:28,el};}
+function dashRect(frame,sel){const el=$(frame).contentDocument.querySelector(sel);
+  if(!el)throw new Error(frame+': no '+sel);return rectOf(el);}
+function termRect(id){const el=$(id);if(!el)throw new Error('no #'+id);
+  return {x:PANE.term.x+28,y:PANE.term.y+el.offsetTop,w:el.scrollWidth,h:28,el};}
 
 function measure(){
-  M.tv=termRect('tb-verdict');M.av=termRect('ta-verdict');M.tfix=termRect('tb-fix');
+  M.tv=termRect('tb-verdict');M.av=termRect('ta-verdict');
   M.dv=dashRect('db','.verdict');M.dav=dashRect('da','.verdict');
-  M.cp=dashRect('db','.cp');M.todo=dashRect('db','.todo.warn');
-  M.cpLabel=M.cp.el.querySelector('span');
+  const doc=$('db').contentDocument;
+  // The fix the terminal pastes is the one whose Copy button gets tapped, whatever
+  // the problem's severity.
+  const cp=[...doc.querySelectorAll('.cp')].find(b=>b.dataset.cmd===DATA.fixes[0]);
+  if(!cp)throw new Error('before.html has no Copy button for: '+DATA.fixes[0]);
+  // Size the button for "Copied" up front, so the label swap never reflows the row.
+  const lab=cp.querySelector('span');lab.textContent='Copied';
+  cp.style.minWidth=cp.getBoundingClientRect().width+'px';lab.textContent='Copy';
+  M.cp=rectOf(cp);M.todo=rectOf(cp.closest('.todo'));M.cpLabel=cp.querySelector('span');
+  const tiles=[...doc.querySelectorAll('.tile')];
+  M.tiles=DATA.tiles.map(d=>{const el=tiles[d.i];
+    return {d,el,v:el.querySelector('.v'),bar:el.querySelector('.meter i')};});
+  const rows=[...doc.querySelectorAll('table tr')].slice(1);
+  M.rowMoves=DATA.rows.moves.map(m=>({m,cell:rows[m.i].querySelector('td.n')}));
+  M.goneRows=DATA.rows.gone.map(i=>rows[i]);
+  M.goneTodos=[...doc.querySelectorAll('.todo')].filter(td=>
+    DATA.gone.some(n=>td.querySelector('b span').textContent.startsWith(n+':')));
+  M.daVerdict=$('da').contentDocument.querySelector('.verdict b');
   M.title=$('title').getBoundingClientRect();
-  document.querySelectorAll('.cap').forEach(c=>{c.dataset.w=c.offsetWidth;});
 }
 
 function ring(id,r,pad,o,s){const py=id==='ring-t'?1:pad;   // terminal rows sit 28px apart
   const el=$(id);el.setAttribute('x',r.x-pad);el.setAttribute('y',r.y-py);
   el.setAttribute('width',r.w+2*pad);el.setAttribute('height',r.h+2*py);el.style.opacity=o;
   el.style.transformOrigin=(r.x+r.w/2)+'px '+(r.y+r.h/2)+'px';el.style.transform='scale('+s+')';}
+function link(a,b,o){const L=$('link');const ax=a.x+a.w+10,ay=a.y+14,bx=b.x-8,by=b.y+b.h/2;
+  L.setAttribute('d','M'+ax+' '+ay+' C'+(ax+120)+' '+ay+' '+(bx-120)+' '+by+' '+bx+' '+by);L.style.opacity=o;}
+function status(marks,p){let st=marks[0][1];for(const[f,s]of marks)if(p>=f)st=s;return st;}
+const gb=v=>v.toFixed(1)+' GB';
 
 function seek(t){
   t=((t%DURATION)+DURATION)%DURATION;
-  // Beat 1 (0-2.4): the question, big, flies down into the terminal and becomes the command.
+  // Beat 1 (0-2.8): the question, big, flies down into the terminal and becomes the command.
   const tx=K(t,[[3.6,362],[4.25,0]]);                     // terminal starts centered
   const term=$('term');
   term.style.opacity=K(t,[[1.05,0],[1.5,1]]);
@@ -227,11 +335,10 @@ function seek(t){
   const s=K(t,[[0,.9],[.45,1]],'out')*(1+(ds-1)*fly);
   T.style.transform='translate('+(homeX+(dstX-homeX)*fly)+'px,'+(homeY+(dstY-homeY)*fly)+'px) scale('+s+')';
   T.style.opacity=Math.min(K(t,[[0,0],[.35,1]],'out'),K(t,[[1.55,1],[1.85,0]]));
-  // the command types where the question landed
   const p0=$('tb-p0');const done0=type(p0.querySelector('.typed'),1.8,.045,t);
   cursor(p0,t>1.6&&!done0||(done0&&t<2.45),t);
   p0.style.transform='scale('+K(t,[[2.45,PB],[2.8,1]])+')';
-  // Beat 2 (2.4-5.4): the verdict lands big, then the dashboard says the same thing.
+  // Beat 2 (2.8-5.5): the verdict lands big, then the dashboard says the same thing.
   const rows=[...document.querySelectorAll('#tb .row[data-n]')];
   const popIn=2.95,popOut=3.75;
   rows.forEach(r=>{const n=+r.dataset.n,on=2.75+n*.02;const shown=t>=on?1:0;
@@ -240,74 +347,85 @@ function seek(t){
   const v=$('tb-verdict');
   const big=K(t,[[popIn-.2,0],[popIn+.15,1],[popOut,1],[popOut+.4,0]],'io');
   const vs=1+1.5*big,vw=v.scrollWidth;
-  const cx=(780-vw*vs)/2-28;
-  v.style.transform='translate('+(cx*big)+'px,'+((336-v.offsetTop-14)*big)+'px) scale('+vs+')';
+  v.style.transform='translate('+(((780-vw*vs)/2-28)*big)+'px,'+((336-v.offsetTop-14)*big)+'px) scale('+vs+')';
   const dash=$('dash');
   dash.style.opacity=K(t,[[3.65,0],[4.15,1]]);
   dash.style.transform='translateX('+K(t,[[3.65,90],[4.25,0]],'out')+'px)';
   const rIn=K(t,[[4.3,0],[4.6,1],[5.45,1],[5.7,0]]),rS=K(t,[[4.3,1.15],[4.6,1]],'out');
-  ring('ring-t',M.tv,10,rIn,rS);ring('ring-d',M.dv,8,rIn,rS);
-  const L=$('link');const ax=M.tv.x+M.tv.w+10,ay=M.tv.y+14,bx=M.dv.x-8,by=M.dv.y+M.dv.h/2;
-  L.setAttribute('d','M'+ax+' '+ay+' C'+(ax+120)+' '+ay+' '+(bx-120)+' '+by+' '+bx+' '+by);
-  L.style.opacity=K(t,[[4.45,0],[4.7,1],[5.45,1],[5.7,0]]);
-  // Beat 3 (5.4-8.4): the camera pushes into the dashboard's fix; tap Copy.
-  const fixOn=K(t,[[5.5,0],[5.8,1],[9.0,1],[9.3,0]]);
-  const fx=$('tb-fix'),tint='color-mix(in srgb,var(--acc) '+(16*fixOn)+'%,transparent)';
-  fx.style.color=fixOn>.5?'var(--acc)':'';fx.style.background=tint;fx.style.boxShadow='0 0 0 7px '+tint;
+  // Beat 3 (5.5-8.5): the camera pushes into the dashboard's fix; tap Copy.
+  const fixOn=K(t,[[5.5,0],[5.8,1],[T_FX0,1],[T_FX0+.3,0]]);
+  const tint='color-mix(in srgb,var(--acc) '+(16*fixOn)+'%,transparent)';
+  document.querySelectorAll('#tb .fixrow').forEach(fx=>{fx.style.color=fixOn>.5?'var(--acc)':'';
+    fx.style.background=tint;fx.style.boxShadow='0 0 0 7px '+tint;});
   const push=K(t,[[5.75,0],[6.65,1],[7.85,1],[8.55,0]]);
-  const fxp=M.todo.x+M.todo.w*.55,fyp=M.todo.y+M.todo.h*.62,S=1+1.05*push;
-  const camX=(800+(fxp-800)*push),camY=(520+(fyp-520)*push);
-  // Beat 5 (12.1-16): the camera pulls back and down under the end lockup.
-  const endK=K(t,[[12.1,0],[12.8,1]]),Z=S*(1-.28*endK);
-  const fxc=camX,fyc=camY;   // push and end never overlap, so one camera serves both
-  $('world').style.transform='translate('+(800-fxc*Z)+'px,'+(520-fyc*Z+18*endK)+'px) scale('+Z+')';
+  const fxp=M.todo.x+M.todo.w*.55,fyp=M.todo.y+M.todo.h*.5,S=1+1.05*push;
+  const camX=(800+(fxp-800)*push),camY=(470+(fyp-470)*push);
+  // Beat 5: the camera pulls back and down under the end lockup.
+  const endK=K(t,[[T_END,0],[T_END+.7,1]]),Z=S*(1-.28*endK);
+  $('world').style.transform='translate('+(800-camX*Z)+'px,'+(470-camY*Z+68*endK)+'px) scale('+Z+')';
   const rip=$('ripple');const rt=(t-7.0)/.55;
   if(rt>0&&rt<1){rip.setAttribute('cx',M.cp.x+M.cp.w/2);rip.setAttribute('cy',M.cp.y+M.cp.h/2);
     rip.setAttribute('r',8+52*E.out(rt));rip.style.opacity=.38*(1-rt);}else rip.style.opacity=0;
-  M.cpLabel.textContent=(t>=7.05&&t<9.6)?'Copied':'Copy';   // what the page's own button says
+  M.cpLabel.textContent=(t>=7.05&&t<9.05)?'Copied':'Copy';   // the page's own label, for its own 2 s
   M.cp.el.style.transform=(t>=7.0&&t<7.18)?'scale(.94)':'';
-  // Beat 4 (8.4-12.1): paste the fix, run it, ask again; both views wipe to after.
-  const p1=$('tb-p1'),p2=$('tb-p2');
-  p1.style.opacity=t>=8.5?1:0;p1.querySelector('.typed').textContent=t>=8.75?p1.querySelector('.typed').dataset.cmd:'';
-  cursor(p1,t>=8.5&&t<9.05,t);
-  p2.style.opacity=t>=9.05?1:0;const done2=type(p2.querySelector('.typed'),9.15,.04,t);cursor(p2,t>=9.05,t);
-  const wipe=K(t,[[9.75,0],[10.25,1]]);
-  $('ta').style.clipPath='inset(0 '+(100-100*wipe)+'% 0 0)';$('da').style.clipPath='inset(0 '+(100-100*wipe)+'% 0 0)';
-  [['twipe',780],['dwipe',692]].forEach(([id,w])=>{const el=$(id);el.style.left=(w*wipe-5)+'px';el.style.opacity=wipe>0&&wipe<1?1:0;});
+  // Beat 4: paste the fix, run host-headroom again. The fix takes effect: the
+  // dashboard's numbers and bars move to the after values, changing color where the
+  // tool's own thresholds fall; then both views show the after run and its verdict.
+  for(let k=1;k<=NF;k++){const pk=$('tb-p'+k),at=T_PASTE+(k-1)*.45;pk.style.opacity=t>=at?1:0;
+    pk.querySelector('.typed').textContent=t>=at+.25?pk.querySelector('.typed').dataset.cmd:'';
+    cursor(pk,t>=at&&t<at+.45,t);}
+  const pr=$('tb-p'+(NF+1));pr.style.opacity=t>=T_RUN?1:0;
+  type(pr.querySelector('.typed'),T_RUN+.1,.04,t);cursor(pr,t>=T_RUN,t);
+  const P=K(t,[[T_FX0,0],[T_FX1,1]]);
+  M.tiles.forEach(({d,el,v,bar})=>{const st=status(d.marks,P);
+    v.textContent=gb(d.from+(d.to-d.from)*P);bar.style.width=(d.wFrom+(d.wTo-d.wFrom)*P)+'%';
+    el.className='tile '+st;v.className='v '+st;bar.style.background='var(--'+st+')';});
+  M.rowMoves.forEach(({m,cell})=>{cell.textContent=gb(m.from+(m.to-m.from)*P);});
+  const fade=K(t,[[T_FX0,1],[T_FX0+.5,0]]);
+  M.goneRows.forEach(r=>{r.style.opacity=fade;});
+  M.goneTodos.forEach(td=>{td.style.opacity=.25+.75*fade;});
+  $('da').style.opacity=K(t,[[T_XF,0],[T_XF+.35,1]]);
+  M.daVerdict.style.transformOrigin='0 50%';
+  M.daVerdict.style.transform='scale('+(1+.18*K(t,[[T_XF+.3,0],[T_XF+.55,1],[T_XF+.95,0]]))+')';
+  const wipe=K(t,[[T_WIPE,0],[T_WIPE+.5,1]]);
+  $('ta').style.clipPath='inset(0 '+(100-100*wipe)+'% 0 0)';
+  const tw2=$('twipe');tw2.style.left=(780*wipe-5)+'px';tw2.style.opacity=wipe>0&&wipe<1?1:0;
+  $('dwipe').style.opacity=0;
   $('ta-p0').querySelector('.typed').textContent=COMMAND_TEXT;cursor($('ta-p0'),false,t);
   const arows=[...document.querySelectorAll('#ta .row[data-n]')];
-  const aIn=10.25,aOut=10.85;
-  arows.forEach(r=>{r.style.opacity=r.classList.contains('verdict')?1:K(t,[[aIn-.1,1],[aIn+.05,.12],[aOut,.12],[aOut+.35,1]]);});
-  const av=$('ta-verdict');const abig=K(t,[[aIn-.1,0],[aIn+.2,1],[aOut,1],[aOut+.4,0]]);const avs=1+1.5*abig,avw=av.scrollWidth;
+  arows.forEach(r=>{r.style.opacity=r.classList.contains('verdict')?1:K(t,[[A_IN-.1,1],[A_IN+.05,.12],[A_OUT,.12],[A_OUT+.35,1]]);});
+  const av=$('ta-verdict');const abig=K(t,[[A_IN-.1,0],[A_IN+.2,1],[A_OUT,1],[A_OUT+.4,0]]);
+  const avs=1+1.5*abig,avw=av.scrollWidth;
   av.style.transform='translate('+(((780-avw*avs)/2-28)*abig)+'px,'+((336-av.offsetTop-14)*abig)+'px) scale('+avs+')';
-  const r2=K(t,[[11.3,0],[11.55,1],[11.95,1],[12.2,0]]);
-  ring('ring-t',t>9.7?M.av:M.tv,10,Math.max(rIn,r2),t>9.7?K(t,[[11.3,1.15],[11.55,1]],'out'):rS);
-  ring('ring-d',t>9.7?M.dav:M.dv,8,Math.max(rIn,r2),t>9.7?K(t,[[11.3,1.15],[11.55,1]],'out'):rS);
-  if(t>9.7){const ax2=M.av.x+M.av.w+10,ay2=M.av.y+14,bx2=M.dav.x-8,by2=M.dav.y+M.dav.h/2;
-    L.setAttribute('d','M'+ax2+' '+ay2+' C'+(ax2+120)+' '+ay2+' '+(bx2-120)+' '+by2+' '+bx2+' '+by2);
-    L.style.opacity=K(t,[[11.4,0],[11.6,1],[11.95,1],[12.2,0]]);}
+  // rings: "same answer, two views", before (beat 2) and after (beat 4)
+  const after=t>T_WIPE,r2=K(t,[[R2,0],[R2+.25,1],[R2+.7,1],[R2+.95,0]]),r2S=K(t,[[R2,1.15],[R2+.25,1]],'out');
+  ring('ring-t',after?M.av:M.tv,10,after?r2:rIn,after?r2S:rS);
+  ring('ring-d',after?M.dav:M.dv,8,after?r2:rIn,after?r2S:rS);
+  if(after)link(M.av,M.dav,K(t,[[R2+.1,0],[R2+.3,1],[R2+.7,1],[R2+.95,0]]));
+  else link(M.tv,M.dv,K(t,[[4.45,0],[4.7,1],[5.45,1],[5.7,0]]));
   // captions: one idea per beat
-  [['c-same',4.2,5.45],['c-fix',5.75,8.35],['c-run',8.6,11.95]].forEach(([id,a,b])=>{
+  [['c-same',4.2,5.45],['c-fix',5.75,8.35],['c-run',8.6,R2+.85]].forEach(([id,a,b])=>{
     const c=$(id),o=W(t,a,b,.3,.25);c.style.opacity=o;
     c.style.transform='translate(-50%,'+((1-o)*18)+'px)';});
-  const end=$('end');const eo=K(t,[[12.4,0],[12.9,1]],'out');end.style.opacity=eo;
+  const end=$('end');const eo=K(t,[[T_END+.3,0],[T_END+.8,1]],'out');end.style.opacity=eo;
   end.style.transform='translateY('+((1-eo)*24)+'px)';
-  $('fade').style.opacity=K(t,[[15.55,0],[16,1]]);
+  $('fade').style.opacity=K(t,[[DUR_FADE,0],[DURATION,1]]);
 }
 const COMMAND_TEXT=document.querySelector('#ta-p0 .typed').dataset.cmd;
 
 function setTheme(){const th=document.documentElement.dataset.theme;
   ['db','da'].forEach(id=>{$(id).contentDocument.documentElement.dataset.theme=th;});}
 function loaded(f){const d=f.contentDocument;return d&&d.readyState==='complete'&&d.querySelector('.verdict');}
-window.heroReady=new Promise(res=>{const go=()=>{if(['db','da'].every(id=>loaded($(id)))){setTheme();
-  requestAnimationFrame(()=>{measure();res();});}else setTimeout(go,30);};go();});
+window.heroReady=new Promise((res,rej)=>{const go=()=>{if(['db','da'].every(id=>loaded($(id)))){setTheme();
+  requestAnimationFrame(()=>{try{measure();res();}catch(err){rej(err);}});}else setTimeout(go,30);};go();});
 window.seek=seek;
 heroReady.then(()=>{const q=new URLSearchParams(location.search);
   const fit=()=>{const k=Math.min(innerWidth/1600,innerHeight/900);if(!q.has('record')&&k<1)$('stage').style.transform='scale('+k+')';};
   fit();addEventListener('resize',fit);
   if(q.has('t')){seek(parseFloat(q.get('t')));return;}
   if(q.has('record')){seek(0);return;}
-  const t0=performance.now();const loop=()=>{seek((performance.now()-t0)/1000);requestAnimationFrame(loop);};loop();});
+  const t0=performance.now();const loop=()=>{seek((performance.now()-t0)/1000);requestAnimationFrame(loop);};loop();},
+  err=>{document.title='hero stage error: '+err.message;console.error(err);});
 """
 
 

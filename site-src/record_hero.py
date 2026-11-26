@@ -77,8 +77,9 @@ def poster(stage_html, work, out):
     os.makedirs(d)
     frames(stage_html, d, at=POSTER_AT)
     (still,) = os.listdir(d)
-    run(["magick", os.path.join(d, still), "-strip", "-colors", "192",
-         "-define", "png:compression-level=9", out])
+    # Lossless: straight from the browser frame, never a palettized (dithered) one.
+    run(["magick", os.path.join(d, still), "-strip", "-define", "png:compression-level=9",
+         "-define", "png:exclude-chunks=date,time", out])
     if os.path.getsize(out) > MAX_PNG:
         raise SystemExit("%s is %d bytes, over 300 KB" % (out, os.path.getsize(out)))
 

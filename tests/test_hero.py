@@ -55,15 +55,42 @@ class StageTest(unittest.TestCase):
 
     def test_the_fix_the_terminal_runs_is_the_dashboard_copy_button(self):
         fixes = hero_stage.fix_commands(self.before)
-        self.assertEqual(fixes, [": > /Users/alex/code/shop/log/development.log"])
+        self.assertIn(len(fixes), (1, 2))
         dash = read(os.path.join(RAW, "before.html"))
         for cmd in fixes:
             self.assertIn('data-cmd="%s"' % html.escape(cmd, quote=True), dash)
         self.assertNotIn('class="cp"', read(os.path.join(RAW, "after.html")))
 
-    def test_verdicts_match_both_views(self):
-        self.assertIn("<b>ROOM IF YOU FREE 3.6 GB</b>", read(os.path.join(RAW, "before.html")))
-        self.assertIn("<b>ROOM FOR 2</b>", read(os.path.join(RAW, "after.html")))
+    def test_both_views_tell_the_same_story(self):
+        # Generic, so it still holds once the real capture replaces the demo.
+        for name in ("before", "after"):
+            text, page = read(os.path.join(RAW, name + ".txt")), read(os.path.join(RAW, name + ".html"))
+            lines = [ln for ln in text.splitlines() if ln.strip()]
+            self.assertIn("<b>%s</b>" % html.escape(lines[1], quote=False), page, name)
+            self.assertIn("<p>%s</p>" % html.escape(lines[2].strip(), quote=False), page, name)
+            self.assertTrue(lines[0].startswith("host-headroom "))
+            self.assertIn('<span class="meta">%s</span>' % lines[0][len("host-headroom "):],
+                          html.unescape(page), name)       # same version, machine and time
+            mem = re.search(r"Memory\s+([\d.]+ GB) free of", text) or re.search(
+                r"Memory <small>([\d.]+ GB) free of", page)
+            for label, value, _w, _t in [(k, v, w, tot) for k, _s, v, w, tot in hero_stage.tiles(page)]:
+                if label == "Memory free" and mem:
+                    self.assertEqual("%.1f GB" % value, mem.group(1), name)
+
+    def test_meters_move_and_change_color_at_the_tools_threshold(self):
+        moves = hero_stage.meter_moves(read(os.path.join(RAW, "before.html")),
+                                       read(os.path.join(RAW, "after.html")))
+        mem = next(m for m in moves if m["i"] == 0)                  # Memory free
+        self.assertEqual((mem["from"], mem["to"]), (2.1, 3.3))
+        self.assertEqual(mem["marks"][0][1], "warn")
+        self.assertEqual(mem["marks"][-1][1], "ok")
+        # check_memory turns green at 40% of 8 GB = 3.2 GB: 1.1 of the 1.2 GB climb.
+        self.assertAlmostEqual(mem["marks"][-1][0], 1.1 / 1.2, places=2)
+        self.assertGreater(mem["wFrom"], mem["wTo"])                  # used bar shrinks
+        rows = hero_stage.row_moves(read(os.path.join(RAW, "before.html")),
+                                    read(os.path.join(RAW, "after.html")))
+        self.assertEqual(rows["moves"], [{"i": 1, "from": 1.9, "to": 0.7}])
+        self.assertEqual(rows["gone"], [2])
 
     def test_captions_are_big(self):
         css = self.stages["light"]
@@ -133,8 +160,9 @@ class PlacementTest(unittest.TestCase):
         first = re.search(r'<img src="([^"]+)"[^>]*alt="([^"]+)"', readme.split("## Quick start")[0]
                           .split("<h3")[1])
         self.assertEqual(first.group(1), "docs/assets/shots/hero.gif")
-        self.assertIn("ROOM IF YOU FREE 3.6 GB", first.group(2))
-        self.assertIn("ROOM FOR 2", first.group(2))
+        before, after = (read(os.path.join(RAW, n + ".txt")) for n in ("before", "after"))
+        for text in (before, after):
+            self.assertIn([ln for ln in text.splitlines() if ln.strip()][1], first.group(2))
         self.assertIn("Sample output on a demo Mac", readme)
         if "hero-dark.gif" in readme:
             self.assertTrue(os.path.isfile(os.path.join(SHOTS, "hero-dark.gif")))

@@ -153,14 +153,17 @@ class ShotsTest(unittest.TestCase):
         self.assertEqual(self.raw("after"), after)
 
     def test_sample_story_is_consistent(self):
+        # The arithmetic lives in test_demo_capture; this pins the words.
         before, after = self.raw("before"), self.raw("after")
-        self.assertIn("ROOM IF YOU FREE 3.6 GB", before)
-        self.assertIn("empty the big logs (3.6 GB)", before)
-        self.assertIn("under the 15 GB floor", before)
-        self.assertIn("$ : > /Users/alex/code/shop/log/development.log", before)
-        self.assertIn("ROOM FOR 2", after)
-        self.assertNotIn("Big logs", after)
-        running = lambda t: t[t.index("Running now"):t.index("Problems")]  # noqa: E731
+        self.assertIn("ROOM IF YOU FREE 1.2 GB", before)
+        self.assertIn("3 more agents fit after: stop the stuck test run (1.2 GB)", before)
+        self.assertIn("$ kill 4242", before)
+        self.assertIn("2.1 GB free of 8 GB", before)
+        self.assertIn("ROOM FOR 3", after)
+        self.assertIn("Nothing to fix.", after)
+        self.assertNotIn("bin/rails test", after)
+        running = lambda t: [ln.split()[0] for ln in  # noqa: E731
+                             t[t.index("Running now"):].splitlines()[1:3]]
         self.assertEqual(running(before), running(after))
 
     def test_animated_shots_match_raw_text(self):

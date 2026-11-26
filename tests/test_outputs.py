@@ -81,7 +81,8 @@ class TextOutput(unittest.TestCase):
         r = readings(MacProbe(), cfg(), cache={}, now=NOW)
         t = render_text(r)
         lines = t.splitlines()
-        self.assertRegex(lines[0], r"^host-headroom 1\.0 · Mac, 8 GB · "
+        self.assertTrue(lines[0].startswith("host-headroom %s · " % host_headroom.VERSION))
+        self.assertRegex(lines[0], r"^host-headroom \d+\.\d+\.\d+ · Mac, 8 GB · "
                          r"[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M$")
         self.assertEqual(lines[1], "")
         self.assertRegex(lines[2], r"^(ROOM FOR \d|ROOM IF YOU FREE [\d.]+ GB|NO ROOM)")
@@ -142,6 +143,23 @@ class TextOutput(unittest.TestCase):
         t = render_text(r)
         self.assertIn("\nNO ROOM\n", t)
         self.assertRegex(t, r"\nCouldn't check: .*Stuck test runs")
+
+
+    def test_text_and_html_show_the_same_version(self):
+        r = readings(MacProbe(), cfg(), cache={}, now=NOW)
+        self.assertIn("host-headroom %s · " % host_headroom.VERSION, render_text(r))
+        self.assertIn('<span class="meta">%s · ' % host_headroom.VERSION,
+                      host_headroom.render_html(r))
+
+    def test_room_if_says_how_many_fit_after_the_fix(self):
+        r = readings(MacProbe(), cfg(), cache={}, now=NOW)
+        v = r["verdict"]
+        if v["kind"] != "room_if":
+            self.skipTest("fixture verdict is %s" % v["kind"])
+        n = v["fits_after"]
+        self.assertGreaterEqual(n, 1)
+        self.assertIn("\n  %d more %s after: " % (n, "agent fits" if n == 1 else "agents fit"),
+                      render_text(r))
 
 
 class JsonOutput(unittest.TestCase):

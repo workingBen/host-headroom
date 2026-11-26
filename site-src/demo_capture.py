@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the SAMPLE before/after text for the README and site shots.
+"""Write the SAMPLE before/after captures for the README, site and hero shots.
 
     python3 site-src/demo_capture.py docs/assets/shots/raw
 
@@ -7,19 +7,23 @@ writes before.txt / after.txt (`host-headroom`) and before.html / after.html
 (`host-headroom --html`) for the same two readings.
 
 Until the real capture on the clean account replaces them (capture.md), the shots
-show a demo Mac. This makes that demo honest: the text is not typed by hand, it is
-host-headroom's own readings() and render_text() run against canned readings, with
-the real defaults (15 GB disk floor on a computer, 15% memory floor).
+show a demo Mac. This makes that demo honest: nothing is typed by hand. It is
+host-headroom's own readings(), render_text() and render_html() run against canned
+process rows and memory figures, with the real defaults (15 GB disk floor on a
+computer, 15% memory floor).
 
-The story, one cause and one fix:
-  before  8 GB Mac, two claude sessions in ~/code/shop, 5.0 GB of memory available,
-          13.6 GB disk free (under the 15 GB floor), and a 3.6 GB development.log.
-          -> ROOM IF YOU FREE 3.6 GB, the fix is `: > .../development.log`.
-  after   the same sessions six minutes later, the log emptied, 17.2 GB free.
-          -> ROOM FOR 2 (disk 2.2 GB above the floor at 1 GB an agent), with the
-          disk still flagged as within twice the floor: true, and nothing to run.
-The log is a sparse file in a temporary folder, so the real check_logs sizes it;
-that folder is then shown as /Users/alex/code.
+The story, one cause and one fix (tests/test_demo_capture.py holds it to the numbers):
+  before  8 GB Mac, two claude sessions in ~/code/shop. Under the idle one, a
+          `bin/rails test` has been hung for 3 days holding 1.2 GB. 2.1 GB of
+          memory is available (26%, amber), disk is fine (41.6 GB of 256 GB free).
+          -> the stuck run is a hard stop: ROOM IF YOU FREE 1.2 GB, and the fix is
+          `kill 4242`.
+  after   a minute later, that pid is gone and nothing else changed: memory
+          available is 2.1 + 1.2 = 3.3 GB (41%, green), disk is the same.
+          -> ROOM FOR 3, nothing to fix, which is the "3 more agents fit after"
+          the before run promised.
+The after run sees the largest-test-run memory the before run cached, as the real
+tool would (it keeps that in ~/.cache/host-headroom).
 """
 import os
 import sys
@@ -32,14 +36,16 @@ sys.path.insert(0, os.path.dirname(HERE))
 import host_headroom as hh  # noqa: E402
 
 GB = hh.GB
+PAGE = 4096
 SHOWN_ROOT = "/Users/alex/code"
 TZ = "America/Los_Angeles"
 BEFORE_AT = 1795670700   # 2026-11-25 21:25 PT
-AFTER_AT = BEFORE_AT + 6 * 60
-LOG_BYTES = int(3.6 * GB)
-FREE_BEFORE = int(13.6 * GB)
-FREE_AFTER = FREE_BEFORE + LOG_BYTES
-AVAILABLE = 5 * GB
+AFTER_AT = BEFORE_AT + 60
+STUCK_PID = 4242
+STUCK_RSS = int(1.2 * GB) // PAGE * PAGE          # whole pages, so the sums are exact
+AVAILABLE_BEFORE = int(2.1 * GB) // PAGE * PAGE
+AVAILABLE_AFTER = AVAILABLE_BEFORE + STUCK_RSS    # the kill frees exactly its memory
+DISK_FREE = int(41.6 * GB)                        # the fix frees no disk
 DISK_TOTAL_GB = 256      # the demo Mac's disk; never this machine's own
 
 
@@ -51,14 +57,20 @@ def _etime(secs):
 
 
 class DemoMac(hh.Probe):
-    """An 8 GB Mac with two claude sessions in ~/code/shop."""
+    """An 8 GB Mac with two claude sessions in ~/code/shop, and maybe a hung test run."""
     platform = "darwin"
 
-    def __init__(self, shop, later=0):
-        ps = "\n".join("%d %d %s %d %.1f %s" % row for row in (
+    def __init__(self, shop, *, later, available, stuck):
+        rows = [
             (100, 1, _etime(26 * 3600 + later), int(0.6 * GB) // 1024, 3.0, "claude"),
             (300, 1, _etime(4 * 86400 + later), int(0.7 * GB) // 1024, 0.0, "claude"),
-        )) + "\n"
+        ]
+        cwds = [100, 300]
+        if stuck:
+            rows.append((STUCK_PID, 300, _etime(3 * 86400 + 2 * 3600 + later),
+                         STUCK_RSS // 1024, 0.0, "ruby bin/rails test"))
+            cwds.append(STUCK_PID)
+        ps = "\n".join("%d %d %s %d %.1f %s" % row for row in rows) + "\n"
         self.commands = {
             "sysctl -n hw.memsize": "%d\n" % (8 * GB),
             "sysctl -n hw.ncpu": "8\n",
@@ -67,10 +79,10 @@ class DemoMac(hh.Probe):
             "sysctl -n kern.memorystatus_vm_pressure_level": "1\n",
             "vm_stat": "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n"
                        "Pages free:  %d.\nPages active:  500000.\nPages inactive:  0.\n"
-                       "Pages speculative:  0.\nPages purgeable:  0.\n" % (AVAILABLE // 4096),
+                       "Pages speculative:  0.\nPages purgeable:  0.\n" % (available // PAGE),
             "ps -axo pid=,ppid=,etime=,rss=,%cpu=,command=": ps,
             "lsof -nP -iTCP -sTCP:LISTEN -Fpn": "",
-            "lsof -a -d cwd -Fpn": "p100\nfcwd\nn%s\np300\nfcwd\nn%s\n" % (shop, shop),
+            "lsof -a -d cwd -Fpn": "".join("p%d\nfcwd\nn%s\n" % (pid, shop) for pid in cwds),
         }
 
     def run(self, cmd, timeout=5):
@@ -83,45 +95,70 @@ class DemoMac(hh.Probe):
         return False
 
 
-def _readings(root, *, free, later, now):
+def _readings(root, probe, *, now, cache):
     cfg = hh._build({"roots": [root],
                      # Checks that read this machine's own folders are off; the
                      # demo has nothing of theirs to show.
                      "disabled": ["worktrees", "test_dbs", "chrome_copies", "leftovers",
                                   "agent_files"]})
     real_free, real_total = hh.disk_free, hh._disk_total
-    hh.disk_free = lambda probe, env: free
+    hh.disk_free = lambda probe, env: DISK_FREE
     hh._disk_total = lambda probe: DISK_TOTAL_GB * GB
     try:
-        return hh.readings(DemoMac(os.path.join(root, "shop"), later), cfg, cache={}, now=now)
+        return hh.readings(probe, cfg, cache=cache, now=now)
     finally:
         hh.disk_free, hh._disk_total = real_free, real_total
 
 
-def _both(render):
-    """(before, after) as rendered by host-headroom's own render_text or render_html."""
+def _shown(value, root):
+    """The temporary folder reads as /Users/alex/code, in text or nested readings."""
+    if isinstance(value, str):
+        return value.replace(root, SHOWN_ROOT)
+    if isinstance(value, dict):
+        return {k: _shown(v, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shown(v, root) for v in value]
+    return value
+
+
+def capture_readings():
+    """(before readings, after readings) as host-headroom --json would print them."""
     old_tz = os.environ.get("TZ")
     os.environ["TZ"] = TZ
     time.tzset()
     try:
         with tempfile.TemporaryDirectory() as tmp:
             root = os.path.realpath(tmp)
-            log = os.path.join(root, "shop", "log", "development.log")
-            os.makedirs(os.path.dirname(log))
-            with open(log, "wb") as f:
-                f.truncate(LOG_BYTES)          # sparse: no real disk is used
-            before = render(_readings(root, free=FREE_BEFORE, later=0, now=BEFORE_AT))
-            with open(log, "wb"):
-                pass                           # the printed fix: `: > development.log`
-            after = render(_readings(root, free=FREE_AFTER, later=AFTER_AT - BEFORE_AT,
-                                     now=AFTER_AT))
+            shop = os.path.join(root, "shop")
+            os.makedirs(os.path.join(shop, "log"))
+            before = _readings(root, DemoMac(shop, later=0, available=AVAILABLE_BEFORE,
+                                             stuck=True), now=BEFORE_AT, cache={})
+            # The printed fix: `kill 4242`. The real tool caches the largest test run.
+            cache = {"largest_test_run": before["largest_test_run"]}
+            after = _readings(root, DemoMac(shop, later=AFTER_AT - BEFORE_AT,
+                                            available=AVAILABLE_AFTER, stuck=False),
+                              now=AFTER_AT, cache=cache)
+            return _shown(before, root), _shown(after, root)
     finally:
         if old_tz is None:
             os.environ.pop("TZ", None)
         else:
             os.environ["TZ"] = old_tz
         time.tzset()
-    return before.replace(root, SHOWN_ROOT), after.replace(root, SHOWN_ROOT)
+
+
+def _both(render):
+    old_tz = os.environ.get("TZ")
+    os.environ["TZ"] = TZ        # render_text/render_html print local times
+    time.tzset()
+    try:
+        return tuple(render(r) for r in capture_readings())
+    finally:
+        if old_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old_tz
+        time.tzset()
 
 
 def capture():

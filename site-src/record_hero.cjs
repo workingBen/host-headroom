@@ -14,6 +14,8 @@ function arg(name, dflt) {
   return i > 0 ? process.argv[i + 1] : dflt;
 }
 
+process.on('unhandledRejection', (e) => { console.error(String(e)); process.exit(1); });
+
 (async () => {
   const [stage, out] = process.argv.slice(2);
   const fps = Number(arg('fps', '30'));
@@ -24,7 +26,10 @@ function arg(name, dflt) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('file://' + path.resolve(stage) + '?record=1');
-  await page.evaluate(() => window.heroReady);
+  // A stage that cannot measure itself (say, no Copy button for the fix) rejects
+  // heroReady; fail loudly rather than hang.
+  await page.evaluate(() => Promise.race([window.heroReady, new Promise((_, rej) =>
+    setTimeout(() => rej(new Error('stage not ready after 20 s')), 20000))]));
   const duration = await page.evaluate(() => DURATION);
   const times = at ? at.split(',').map(Number)
     : Array.from({ length: Math.round(duration * fps) }, (_, i) => i / fps);

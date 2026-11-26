@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- "Room if you free X GB" now says how many agents fit once you do ("3 more agents fit after: ..."); it always said 1 before. The text output's first line shows the full version (1.0.4), the same as the dashboard.
 - The HTML dashboard (`--html`) has a new header with the host-headroom mark, colors its main numbers and verdict by state, adds line icons to problems, OK checks and Copy buttons, drops the colored rules above the memory, swap and disk tiles, and makes the tile and section labels darker and heavier.
 - An unknown check id in the config's `disabled` list is now an error (it used to be ignored silently, so a typo left the check on).
 - New README, with an animated sample of the verdict before and after a fix, and a docs site (`docs/`) built from `site-src/`.

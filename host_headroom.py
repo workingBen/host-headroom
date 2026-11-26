@@ -1728,6 +1728,7 @@ class Verdict:
     line: str
     footprint_idle: int = 0   # bytes per idle session the fit divided by
     footprint_tests: int = 0  # bytes per session that runs its tests
+    fits_after: int = 0       # room_if: idle sessions that fit once `needs` are fixed
 
 
 def _median(values):
@@ -1854,7 +1855,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
                            if disk_room <= 0 else
                            "not enough disk above the %s GB floor" % _gb0(floor))
 
-    kind, needs, freed = "no_room", [], 0
+    kind, needs, freed, fits_after = "no_room", [], 0, 0
     if mem_room is not None and disk_room is not None:
         if idle_fit >= 1 and not stops:
             kind = "room"
@@ -1870,7 +1871,8 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
                 rest = [c for c in cands if c.id not in stop_ids]
                 while True:
                     m, d = _freed(chosen)
-                    if _fits(idle_fp, mem_room + m, disk_room + d, disk_per_agent) >= 1:
+                    fits_after = _fits(idle_fp, mem_room + m, disk_room + d, disk_per_agent)
+                    if fits_after >= 1:
                         kind, freed = "room_if", m + d
                         needs = sorted(chosen, key=lambda c: c.frees, reverse=True)
                         break
@@ -1891,7 +1893,8 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     if unknown:
         line = line.rstrip(".") + ". Couldn't check: " + ", ".join(unknown)
     return Verdict(kind, idle_fit, tests_fit, needs, reasons, unknown,
-                   estimated, line, int(idle_fp), int(tests_fp))
+                   estimated, line, int(idle_fp), int(tests_fp),
+                   fits_after if kind == "room_if" else 0)
 
 
 # --------------------------------------------------------------- outputs
@@ -2037,7 +2040,7 @@ def readings(probe, cfg, cache=None, now=None):
     if not procs:                # like unreadable memory: never "room"
         reason = "couldn't list running processes"
         verdict.update(kind="no_room", idle_fit=0, tests_fit=0, needs=[], freed=0,
-                       estimated=False, reasons=[reason] + verdict["reasons"])
+                       fits_after=0, estimated=False, reasons=[reason] + verdict["reasons"])
         verdict["line"] = "No room: " + reason + (
             ". Couldn't check: " + ", ".join(v.unknown) if v.unknown else "")
     return {"version": VERSION, "checked_at": _stamp(now),
@@ -2099,7 +2102,8 @@ def _verdict_lines(r):
     elif v["kind"] == "room_if":
         head = "ROOM IF YOU FREE %s GB" % _gb1(v["freed"])
         by_id = {c["id"]: c for c in r["checks"]}
-        detail = "1 more agent fits after: " + "; ".join(
+        n = v.get("fits_after") or 1
+        detail = "%d more %s after: " % (n, "agent fits" if n == 1 else "agents fit") + "; ".join(
             "%s (%s GB)" % (_FIX_PHRASE.get(cid, "clear " + by_id[cid]["name"]),
                             _gb1(by_id[cid]["frees"])) for cid in v["needs"])
     else:
@@ -2146,8 +2150,7 @@ def _problem_lines(r):
 
 
 def render_text(r):
-    out = ["host-headroom %s · %s · %s" % (VERSION.rsplit(".", 1)[0],
-                                          r["env"]["label"], _when(r)), ""]
+    out = ["host-headroom %s · %s · %s" % (VERSION, r["env"]["label"], _when(r)), ""]
     out += _verdict_lines(r) + [""] + _running_lines(r) + [""] + _problem_lines(r)
     if r["verdict"]["unknown"]:
         out += ["", "Couldn't check: " + ", ".join(r["verdict"]["unknown"])]
