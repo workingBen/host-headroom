@@ -99,6 +99,7 @@ class StoryAddsUp(unittest.TestCase):
         for prev, nxt in self.pairs:
             self.assertNotIn(self.fix(prev, nxt)[1]["id"], [c["id"] for c in bad(nxt)])
 
+    @unittest.skipUnless(demo_capture.raw_is_demo(), demo_capture.DEMO_ONLY)
     def test_each_steps_verdict_is_what_its_capture_shows(self):
         names = demo_capture.STEPS
         for name, r in zip(names, self.steps):

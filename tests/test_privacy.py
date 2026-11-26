@@ -101,6 +101,14 @@ class PrivacyScanTest(unittest.TestCase):
             r = self.scan()
             self.assertEqual(r.returncode, 1, (leak, r.stdout + r.stderr))
             self.assertIn("hero.gif", r.stdout)
+            # gone from the tree, the leak is still in history and still caught there
+            git(self.repo, "rm", "-q", "hero.gif")
+            git(self.repo, "commit", "-q", "-m", "c")
+            r = self.scan()
+            self.assertEqual(r.returncode, 1, (leak, r.stdout + r.stderr))
+            hits = r.stdout.splitlines()[:-1]
+            self.assertTrue(hits, r.stdout)
+            self.assertTrue(all(h.startswith("history ") and "hero.gif" in h for h in hits), hits)
 
     def test_generic_email_leak(self):
         self.fresh("email")

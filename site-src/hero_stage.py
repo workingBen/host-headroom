@@ -72,7 +72,9 @@ def fix_commands(text):
 
 def fix_run(prev_text, next_text):
     """The one printed fix run between two captures: printed before, gone after."""
-    gone = [c for c in fix_commands(prev_text) if c not in fix_commands(next_text)]
+    # Distinct commands: one fix can be printed under two problems (a stuck run whose
+    # agent has exited is both a stuck test run and an orphan, with the same kill).
+    gone = sorted(set(fix_commands(prev_text)) - set(fix_commands(next_text)))
     if len(gone) != 1:
         raise ValueError("each step must run exactly one printed fix; found %r" % (gone,))
     return gone[0]
@@ -208,14 +210,15 @@ def _screen(sid, text, next_fix=None):
     rows = term_svg._rows(text, 88)
     classes = term_svg._classify(rows)
     verdict = next(i for i, c in enumerate(classes) if c in ("red", "amber", "green"))
+    marked = False      # a fix printed twice is highlighted once, where it first appears
     out = ['<div class="screen" id="%s"><div class="scroll">' % sid,
            _prompt(0, sid + "-p0", COMMAND)]
     for i, ((line, _cont), cls) in enumerate(zip(rows, classes)):
         attrs = ""
         if i == verdict:
             cls, attrs = cls + " verdict", ' id="%s-verdict"' % sid
-        elif next_fix is not None and line.strip() == "$ " + next_fix:
-            cls, attrs = cls + " fixrow", ' id="%s-fix"' % sid
+        elif next_fix is not None and line.strip() == "$ " + next_fix and not marked:
+            cls, attrs, marked = cls + " fixrow", ' id="%s-fix"' % sid, True
         out.append(_row(i + 1, line, cls, ' data-n="%d"%s' % (i, attrs)))
     if next_fix is not None:
         out.append(_prompt(len(rows) + 1, sid + "-p1", next_fix))

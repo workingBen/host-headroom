@@ -50,6 +50,7 @@ Both panes come from the raw captures, never by hand: the terminal is
 `raw/after.html`, which are `host-headroom --html` for the same two moments:
 
 ```
+rm -f docs/assets/shots/raw/*   # the sample's captures, its step files and its DEMO marker
 host-headroom > docs/assets/shots/raw/before.txt
 host-headroom --html docs/assets/shots/raw/before.html
 # run ONE of the fix commands it printed, then capture the next step:
@@ -103,9 +104,12 @@ stand-ins; replace each with the real thing, keeping the file name, then run
   and a `bin/rails s` up for 2 days (0.6 GB). Each step runs one printed fix in turn
   (`kill 4242`, `: > .../test.log`, `kill 5150`), and the verdict climbs ROOM IF YOU FREE
   1.2 GB, ROOM FOR 1, 2, 3. `tests/test_demo_capture.py` checks that each step's numbers
-  are the step before plus exactly what its fix frees. Replace them with the real
-  captures (and drop `test_raw_text_is_the_demo_capture`, `test_raw_captures_are_the_demo_capture`,
-  `test_the_demo_steps` and `tests/test_demo_capture.py`), then re-render `verdict-before-*`,
+  are the step before plus exactly what its fix frees. `demo_capture.py` also writes
+  `raw/DEMO`; the tests that pin the sample's numbers and captions run only while that
+  marker is there. Replace them with the real captures by clearing `raw/` first (the
+  `rm` above: the stage plays every `raw/step*` it finds, so an old step left behind
+  would play too, and a leftover `DEMO` would keep the sample tests on). No test needs
+  editing; then re-render `verdict-before-*`,
   `verdict-after-*` and `verdict-animated-*` with the commands above (tests check all
   six match the raw text) and re-record the hero.
 - `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the

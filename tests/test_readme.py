@@ -17,6 +17,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, SITE_SRC)
 
 import build as site_build  # noqa: E402
+import demo_capture  # noqa: E402
 import host_headroom  # noqa: E402
 import term_svg  # noqa: E402
 from checks import CHECKS  # noqa: E402
@@ -144,14 +145,15 @@ class ShotsTest(unittest.TestCase):
                                  term_svg.render_svg(self.raw(name), title="host-headroom",
                                                      theme=theme), (name, theme))
 
+    @unittest.skipUnless(demo_capture.raw_is_demo(), demo_capture.DEMO_ONLY)
     def test_raw_text_is_the_demo_capture(self):
         # Until the real capture lands, the sample comes from host-headroom's own
-        # rendering, never typed by hand. Remove this test with the real capture.
-        import demo_capture
+        # rendering, never typed by hand.
         before, after = demo_capture.capture()
         self.assertEqual(self.raw("before"), before)
         self.assertEqual(self.raw("after"), after)
 
+    @unittest.skipUnless(demo_capture.raw_is_demo(), demo_capture.DEMO_ONLY)
     def test_sample_story_is_consistent(self):
         # The arithmetic lives in test_demo_capture; this pins the words.
         before, after = self.raw("before"), self.raw("after")

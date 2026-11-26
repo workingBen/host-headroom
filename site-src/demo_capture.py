@@ -24,6 +24,10 @@ readings are the last step's plus exactly what that fix frees
   step2   `: > .../test.log`:     disk free 16.2 + 14.6 = 30.8 GB -> ROOM FOR 2 (memory binds)
   after   `kill 5150`:            memory free 2.7 + 0.6 = 3.3 GB  -> ROOM FOR 3, nothing to fix
 Later runs see the largest test run the first one cached, as the real tool would.
+
+It also writes OUT_DIR/DEMO, the marker that says these captures are the sample.
+The tests that pin the sample's numbers run only while it is there, so a real
+capture (which clears raw/ first, see capture.md) needs no test edits.
 """
 import os
 import sys
@@ -36,6 +40,10 @@ sys.path.insert(0, os.path.dirname(HERE))
 import host_headroom as hh  # noqa: E402
 
 GB = hh.GB
+RAW = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                   "docs", "assets", "shots", "raw")
+MARKER = "DEMO"
+DEMO_ONLY = "raw/ holds a real capture, not the demo (no raw/DEMO marker)"
 PAGE = 4096
 SHOWN_ROOT = "/Users/alex/code"
 TZ = "America/Los_Angeles"
@@ -216,7 +224,15 @@ def main(argv=None):
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(body)
             print(path)
+    with open(os.path.join(argv[0], MARKER), "w", encoding="utf-8", newline="\n") as f:
+        f.write("The captures in this folder are demo_capture.py's sample, not a real run.\n"
+                "Delete this folder's contents before a real capture (site-src/capture.md).\n")
     return 0
+
+
+def raw_is_demo(raw=RAW):
+    """True while raw/ holds the sample: the marker main() writes is there."""
+    return os.path.isfile(os.path.join(raw, MARKER))
 
 
 if __name__ == "__main__":

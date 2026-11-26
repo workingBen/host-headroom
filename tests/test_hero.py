@@ -19,7 +19,10 @@ RAW = os.path.join(SHOTS, "raw")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, SITE_SRC)
 
+import demo_capture  # noqa: E402
 import hero_stage  # noqa: E402
+
+demo_only = unittest.skipUnless(demo_capture.raw_is_demo(), demo_capture.DEMO_ONLY)
 try:
     from test_site import EMOJI, HOME  # noqa: E402
 except ImportError:  # run as tests.test_hero
@@ -88,6 +91,17 @@ class StageTest(unittest.TestCase):
                 if label == "Disk free" and disk:
                     self.assertEqual("%.1f GB" % value, disk.group(1), name)
 
+    def test_a_fix_printed_under_two_problems_counts_once(self):
+        # A stuck run whose agent exited is both a stuck test run and an orphan.
+        prev = "ROOM IF\n  ! Stuck\n      $ kill 7\n  ! Orphans\n      $ kill 7\n  ! Logs\n      $ : > x\n"
+        nxt = "ROOM FOR 1\n  ! Logs\n      $ : > x\n"
+        self.assertEqual(hero_stage.fix_run(prev, nxt), "kill 7")
+        with self.assertRaises(ValueError):
+            hero_stage.fix_run(prev, "ROOM FOR 2\n")
+        screen = hero_stage._screen("s0", prev, "kill 7")
+        self.assertEqual(screen.count('id="s0-fix"'), 1)
+
+    @demo_only
     def test_the_demo_steps(self):
         steps = [hero_stage.step_data(self.texts[k], self.texts[k + 1], self.pages[k],
                                       self.pages[k + 1]) for k in range(len(self.names) - 1)]
@@ -99,6 +113,7 @@ class StageTest(unittest.TestCase):
                          [[("+1.2 GB", "memory")], [("+14.6 GB", "disk")], [("+0.6 GB", "memory")]])
         self.assertEqual([s["problems"] for s in steps], [4, 2, 0])
 
+    @demo_only
     def test_meters_move_and_change_color_at_the_tools_thresholds(self):
         p = self.pages
         disk = next(m for m in hero_stage.meter_moves(p[1], p[2]) if m["label"] == "Disk free")
@@ -142,15 +157,23 @@ class StageTest(unittest.TestCase):
 
 
 class RawHtmlTest(unittest.TestCase):
+    @demo_only
     def test_raw_captures_are_the_demo_capture(self):
         # Until the real capture lands, every step comes from host-headroom's own
         # render_text and render_html, never edited by hand.
-        import demo_capture
         steps = demo_capture.capture_steps()
         self.assertEqual(list(steps), hero_stage.step_names())
         for name, (text, page) in steps.items():
             self.assertEqual(read(os.path.join(RAW, name + ".txt")), text, name)
             self.assertEqual(read(os.path.join(RAW, name + ".html")), page, name)
+
+    def test_the_demo_marker_is_there_exactly_when_raw_is_the_demo(self):
+        # Without it the demo-only tests would skip on the sample and pass silently.
+        steps = demo_capture.capture_steps()
+        is_sample = all(read(os.path.join(RAW, n + "." + ext)) == body
+                        for n, pair in steps.items() for ext, body in zip(("txt", "html"), pair)
+                        if os.path.isfile(os.path.join(RAW, n + "." + ext)))
+        self.assertEqual(demo_capture.raw_is_demo(), is_sample)
 
     def test_demo_disk_total_is_canned(self):
         # The demo must never show this machine's own disk size.
@@ -195,7 +218,8 @@ class PlacementTest(unittest.TestCase):
         before, after = (read(os.path.join(RAW, n + ".txt")) for n in ("before", "after"))
         for text in (before, after):
             self.assertIn([ln for ln in text.splitlines() if ln.strip()][1], first.group(2))
-        self.assertIn("Sample output on a demo Mac", readme)
+        if demo_capture.raw_is_demo():
+            self.assertIn("Sample output on a demo Mac", readme)
         if "hero-dark.gif" in readme:
             self.assertTrue(os.path.isfile(os.path.join(SHOTS, "hero-dark.gif")))
             self.assertLessEqual(os.path.getsize(os.path.join(SHOTS, "hero-dark.gif")), 9 * 1024 * 1024)
@@ -209,7 +233,8 @@ class PlacementTest(unittest.TestCase):
         self.assertIn('<source src="assets/shots/hero.mp4" type="video/mp4">', video.group(2))
         self.assertIn('src="assets/shots/hero.gif"', video.group(2))
         self.assertIn("prefers-reduced-motion", page)
-        self.assertIn("Sample output on a demo Mac", page)
+        if demo_capture.raw_is_demo():
+            self.assertIn("Sample output on a demo Mac", page)
 
 
 def read_bytes(path):
