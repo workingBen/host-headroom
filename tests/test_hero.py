@@ -50,7 +50,7 @@ class StageTest(unittest.TestCase):
         self.assertEqual(self.names[-1], "after")
         dur = float(re.search(r"const DURATION=([\d.]+)", self.stages["light"]).group(1))
         self.assertGreaterEqual(dur, 25)
-        self.assertLessEqual(dur, 30)
+        self.assertLessEqual(dur, 32)
 
     def test_every_terminal_line_comes_from_the_raw_text(self):
         for theme, page in self.stages.items():
@@ -109,33 +109,32 @@ class StageTest(unittest.TestCase):
                          ["kill 4242", ": > /Users/alex/code/shop/log/test.log", "kill 5150"])
         self.assertEqual([s["phrase"] for s in steps],
                          ["stop the stuck test run", "empty the big logs", "stop the old dev servers"])
-        self.assertEqual([[(a, k) for a, k, _ in s["saved"]] for s in steps],
-                         [[("+1.2 GB", "memory")], [("+14.6 GB", "disk")], [("+0.6 GB", "memory")]])
-        self.assertEqual([s["problems"] for s in steps], [4, 2, 0])
+        self.assertEqual([s["saved"] for s in steps],
+                         ["+1.2 GB memory", "+14.6 GB disk", "+0.6 GB memory"])
+        self.assertEqual([s["savedTile"] for s in steps], [0, 2, 0])     # Memory, Disk, Memory
+        # after each wipe only the moved bars settle, and only the ones that moved
+        self.assertEqual([[i for i, _, _ in s["settle"]] for s in steps], [[0], [2], [0]])
 
-    @demo_only
-    def test_meters_move_and_change_color_at_the_tools_thresholds(self):
-        p = self.pages
-        disk = next(m for m in hero_stage.meter_moves(p[1], p[2]) if m["label"] == "Disk free")
-        self.assertEqual((disk["from"], disk["to"]), (16.2, 30.8))
-        # check_disk turns green at twice the 15 GB floor: 13.8 of the 14.6 GB climb.
-        self.assertEqual([st for _, st in disk["marks"]], ["warn", "ok"])
-        self.assertAlmostEqual(disk["marks"][-1][0], 13.8 / 14.6, places=2)
-        mem = next(m for m in hero_stage.meter_moves(p[2], p[3]) if m["label"] == "Memory free")
-        self.assertEqual((mem["from"], mem["to"]), (2.7, 3.3))
-        # check_memory turns green at 40% of 8 GB = 3.2 GB: 0.5 of the 0.6 GB climb.
-        self.assertEqual([st for _, st in mem["marks"]], ["warn", "ok"])
-        self.assertAlmostEqual(mem["marks"][-1][0], 0.5 / 0.6, places=2)
-        self.assertGreater(mem["wFrom"], mem["wTo"])                  # used bar shrinks
-        rows = hero_stage.row_moves(p[0], p[1])
-        self.assertEqual(rows["moves"], [{"i": 2, "from": 1.9, "to": 0.7}])
-        self.assertEqual(rows["gone"], [3])
+    def test_the_tool_does_not_live_update_so_steps_wipe(self):
+        # The old page's numbers are never animated in place: the stage writes no
+        # tile values, and each step changes captures with a wipe across both panes.
+        page = self.stages["light"]
+        self.assertIn('id="wipe"', page)
+        self.assertNotIn("v.textContent", page)
+        self.assertNotIn("cell.textContent", page)
 
-    def test_savings_headings_are_big(self):
-        css = self.stages["light"]
-        for sel in (".saved", ".saved b"):
-            m = re.search(r"%s\s*\{[^}]*font-size:\s*(\d+)px" % re.escape(sel), css)
-            self.assertGreaterEqual(int(m.group(1)), 60, sel)
+    def test_savings_heading_is_one_string_in_one_color(self):
+        page = self.stages["light"]
+        for text in re.findall(r'<span class="txt">([^<]*)</span>', page):
+            self.assertRegex(text, r"^\+\d+\.\d GB (memory|disk)$")      # real spaces
+        self.assertEqual(len(re.findall(r'<span class="txt">', page)), len(self.names) - 1)
+        css = re.search(r"\.saved \.txt\{([^}]*)\}", page).group(1)
+        self.assertGreaterEqual(int(re.search(r"font-size:(\d+)px", css).group(1)), 96)
+        self.assertGreaterEqual(int(re.search(r"font-weight:(\d+)", css).group(1)), 750)
+        self.assertNotIn("<b>", re.search(r'<div class="saved".*?</div>', page).group(0))
+        for theme, color in (("light", "#116b33"), ("dark", "#4ade80")):
+            self.assertIn("color:%s" % color, re.search(r"\.saved \.txt\{([^}]*)\}",
+                                                       self.stages[theme]).group(1))
 
     def test_captions_are_big(self):
         css = self.stages["light"]

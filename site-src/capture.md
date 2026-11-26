@@ -71,10 +71,12 @@ ffmpeg. It refuses a GIF over 9 MB or a poster over 300 KB. `--master` also writ
 plays the captures in order: before, step1, step2, ..., after. Between two captures
 exactly one printed `$ ` line must disappear (the fix that step pastes and runs), and
 the earlier page must have a Copy button for it; the stage and the recorder fail
-otherwise. In each step the dashboard's numbers and bars move from one page's values
-to the next, changing color where host-headroom's own thresholds fall, and a heading
-shows what the fix saved (the difference between the two pages' memory and disk tiles).
-The loop is 5.6 s of intro, 5.8 s per step and 5 s of end card.
+otherwise. host-headroom does not live-update, so nothing on the old capture moves:
+each step taps Copy, pastes and runs the fix, runs `host-headroom` again, and then one
+wipe sweeps across both panes to the next capture. A heading with what the fix saved
+(the difference between the two pages' memory and disk tiles, e.g. "+1.2 GB memory")
+lands and flies into the tile that changed.
+The loop is 5.6 s of intro, 6.5 s per step and 5 s of end card.
 
 ## Screenshots (PNG)
 

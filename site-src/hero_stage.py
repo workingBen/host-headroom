@@ -13,9 +13,10 @@ docs/assets/shots/raw, in order: before, step1, step2, ..., after. Each is what
 moment. Between two captures exactly one printed fix was run: the `$ ` line the
 earlier text has and the later one does not. The script only moves things: camera,
 captions, the tap on that fix's Copy button (whose "Copied" label is the page's
-own), the numbers and bars counting from one page's values to the next (changing
-color where host-headroom's own thresholds fall), a heading with what the fix saved
-(the difference between the two pages' tiles), and the change of screens.
+own), the paste and the re-run, then one wipe across both panes to the next
+capture, because host-headroom does not live-update: it changes only when you run
+it again. Then a heading with what the fix saved (the difference between the two
+pages' own tiles) lands and flies into the tile that changed.
 """
 import argparse
 import html
@@ -40,16 +41,18 @@ CAPTIONS = (("c-same", "Same answer, two views."),)
 END_LINE = "In the terminal and the web dashboard."
 # Seconds. The intro (question, verdict, two views) runs to T0; each fix then
 # takes STEP_SECS; the end card holds END_SECS. The beats inside are in JS below.
-T0, STEP_SECS, END_SECS = 5.6, 5.8, 5.0
+T0, STEP_SECS, END_SECS = 5.6, 6.5, 5.0
 LH, ROW0 = 22, 56          # terminal line height and first row's top, px
 
 # Stage tokens: the docs site's Ceiling palette (site-src/site.css) and the terminal
 # colors the README SVGs use (term_svg.THEMES).
 TOKENS = {
+    # save: the dashboard's own ok green (--ok in render_html), darkened in light
+    # mode so a big title on a light panel keeps its contrast.
     "light": {"bg": "#eceef2", "surf": "#ffffff", "ink": "#1d1d1f", "mut": "#6e6e73",
-              "acc": "#0071e3", "save": "#1a7f37", "shadow": "0 24px 60px rgba(29,29,31,.16)"},
+              "acc": "#0071e3", "save": "#116b33", "shadow": "0 24px 60px rgba(29,29,31,.16)"},
     "dark": {"bg": "#0b0d10", "surf": "#1d2025", "ink": "#f5f5f7", "mut": "#a1a1a6",
-             "acc": "#4ba3ff", "save": "#56d364", "shadow": "0 24px 60px rgba(0,0,0,.6)"},
+             "acc": "#4ba3ff", "save": "#4ade80", "shadow": "0 24px 60px rgba(0,0,0,.6)"},
 }
 
 
@@ -85,8 +88,6 @@ _TILE = re.compile(
     r'<div class="tile (\w+)"><div class="k">([^<]*)</div><div class="v \w+">([\d.]+) GB</div>'
     r'<div class="meter"[^>]*><i style="width:(\d+)%;background:var\(--\w+\)"></i></div>'
     r'<div class="keys">of ([\d.]+) GB</div></div>')
-_ROW = re.compile(r'<tr( class="kid")?><td>([^<]*)</td><td class=n>([\d.]+) GB</td>')
-_PROBLEMS = re.compile(r"<h2>Problems \((\d+)\)</h2>")
 
 
 def tiles(page):
@@ -104,66 +105,6 @@ def todos(page):
     return out
 
 
-def problem_count(page):
-    m = _PROBLEMS.search(page)
-    return int(m.group(1)) if m else 0
-
-
-def _tile_status(label, gb, before):
-    """The status host-headroom's own checks give this tile at `gb` (None: no rule)."""
-    by = {k: (v, tot) for k, _, v, _, tot in before}
-    G = host_headroom.GB
-    if label == "Memory free":
-        swap, swap_total = by.get("Swap used", (0.0, 0.0))
-        mem = host_headroom.Memory(int(by[label][1] * G), int(gb * G), int(swap_total * G),
-                                   int(swap * G), None, 0)
-        return host_headroom.check_memory(mem, None).status
-    if label == "Disk free":
-        env = host_headroom.Env("macos", "", 0, 0, 1)
-        real = host_headroom.disk_free
-        host_headroom.disk_free = lambda probe, env: int(gb * G)
-        try:
-            return host_headroom.check_disk(None, env, host_headroom._build({})).status
-        finally:
-            host_headroom.disk_free = real
-    return None
-
-
-def meter_moves(before_page, after_page):
-    """The tiles whose numbers change, with where each color change falls.
-
-    marks are [fraction of the way from the before value to the after value, status],
-    taken from host-headroom's own check thresholds, so a bar turns green exactly
-    where the tool would call it green."""
-    b, a = tiles(before_page), tiles(after_page)
-    moves = []
-    for i, ((k, st0, v0, w0, _), (k1, st1, v1, w1, _)) in enumerate(zip(b, a)):
-        if k != k1 or (v0, w0, st0) == (v1, w1, st1):
-            continue
-        marks, last = [[0, st0]], st0
-        for n in range(1, 401):
-            f = n / 400
-            st = _tile_status(k, v0 + (v1 - v0) * f, b) if n < 400 else st1
-            st = st or (st0 if f < .5 else st1)
-            if st != last:
-                marks.append([round(f, 4), st])
-                last = st
-        moves.append({"i": i, "label": k, "from": v0, "to": v1, "wFrom": w0, "wTo": w1,
-                      "marks": marks})
-    return moves
-
-
-def row_moves(before_page, after_page):
-    """Running-now rows: memory changes by index, and the rows that are gone."""
-    b, a = _ROW.findall(before_page), _ROW.findall(after_page)
-    agents_b = [(i, float(m)) for i, (kid, _, m) in enumerate(b) if not kid]
-    agents_a = [float(m) for kid, _, m in a if not kid]
-    kids_a = {name for kid, name, _ in a if kid}
-    moves = [{"i": i, "from": m0, "to": m1} for (i, m0), m1 in zip(agents_b, agents_a) if m0 != m1]
-    gone = [i for i, (kid, name, _) in enumerate(b) if kid and name not in kids_a]
-    return {"moves": moves, "gone": gone}
-
-
 def savings(before_page, after_page):
     """What the fix saved, from the two pages' own tiles: [("+1.2 GB", "memory", tile)]."""
     kinds = {"Memory free": "memory", "Disk free": "disk"}
@@ -175,19 +116,27 @@ def savings(before_page, after_page):
     return out
 
 
+def saved_heading(saved):
+    """The heading's exact text: "+1.2 GB memory" (several savings join with a dot)."""
+    return " \u00b7 ".join("%s %s" % (amount, kind) for amount, kind, _ in saved)
+
+
+def settles(before_page, after_page):
+    """[[tile, bar % before, bar % after]] for the tiles whose bar moved: after the
+    wipe, the new page's bar eases the last few px into place."""
+    return [[i, w0, w1] for i, ((_, _, _, w0, _), (_, _, _, w1, _))
+            in enumerate(zip(tiles(before_page), tiles(after_page))) if w0 != w1]
+
+
 def step_data(prev_text, next_text, prev_page, next_page):
     fix = fix_run(prev_text, next_text)
     name = next(n for n, _, cmds in todos(prev_page) if fix in cmds)
     cid = next((c for c, e in CHECKS.items() if e["title"] == name), None)
-    phrase = host_headroom._FIX_PHRASE.get(cid, "fix " + name.lower())
-    after = {n: head for n, head, _ in todos(next_page)}
+    saved = savings(prev_page, next_page)
     return {
-        "fix": fix, "phrase": phrase,
-        "tiles": meter_moves(prev_page, next_page), "rows": row_moves(prev_page, next_page),
-        "gone": [n for n, _, _ in todos(prev_page) if n not in after],
-        "retext": [[n, after[n]] for n, head, _ in todos(prev_page) if n in after and after[n] != head],
-        "problems": problem_count(next_page),
-        "saved": savings(prev_page, next_page),
+        "fix": fix, "phrase": host_headroom._FIX_PHRASE.get(cid, "fix " + name.lower()),
+        "saved": saved_heading(saved), "savedTile": saved[0][2] if saved else None,
+        "settle": settles(prev_page, next_page),
     }
 
 
@@ -248,9 +197,9 @@ def build_stage(theme="light"):
                    for cid, text in CAPTIONS)
     caps += "".join('<div class="cap low" id="c-step%d">Fix %d of %d: %s.</div>' % (
         k, k + 1, len(steps), html.escape(s["phrase"])) for k, s in enumerate(steps))
-    saved = "".join('<div class="saved" id="saved%d">%s</div>' % (k, "".join(
-        '<span><b>%s</b> %s</span>' % (html.escape(amount), html.escape(kind))
-        for amount, kind, _ in s["saved"])) for k, s in enumerate(steps))
+    saved = "".join('<div class="saved" id="saved%d"><span class="mask"><span class="txt">%s</span></span>'
+                    '<span class="ul"></span></div>' % (k, html.escape(s["saved"]))
+                    for k, s in enumerate(steps) if s["saved"])
     dots = "".join('<i style="background:%s"></i>' % d for d in term_svg.DOTS)
     data = {"steps": steps, "t0": T0, "stepSecs": STEP_SECS, "lh": LH}
     return (
@@ -264,7 +213,7 @@ def build_stage(theme="light"):
         '<svg id="ov" width="1600" height="900" viewBox="0 0 1600 900" aria-hidden="true">'
         '<rect class="ring" id="ring-t" rx="12"/><rect class="ring" id="ring-d" rx="14"/>'
         '<path class="link" id="link"/><circle id="ripple" r="10"/></svg>'
-        '</div>'
+        '<div id="wipe"></div></div>'
         '<div class="title" id="title">%(title)s</div>%(caps)s%(saved)s'
         '<div id="end"><div class="lockup">%(mark)s<span>%(cmd)s</span></div>'
         '<div class="end-line">%(end)s</div></div>'
@@ -316,11 +265,15 @@ letter-spacing:-.035em;line-height:1;transform-origin:0 0}
 letter-spacing:-.02em;line-height:1.15;padding:14px 38px;border-radius:999px;background:%(surf)s;
 box-shadow:%(shadow)s;opacity:0}
 .cap.low{top:770px}
-.saved{position:absolute;left:0;top:0;white-space:nowrap;display:flex;gap:40px;padding:26px 56px;
-border-radius:36px;background:%(surf)s;box-shadow:%(shadow)s;opacity:0;transform-origin:50%% 50%%;
-font-size:64px;font-weight:750;letter-spacing:-.02em;line-height:1;color:%(ink)s}
-.saved b{color:%(save)s;font-size:120px;font-weight:800;letter-spacing:-.04em;margin-right:6px}
-.saved span{display:flex;align-items:baseline}
+#wipe{position:absolute;left:0;top:160px;width:6px;height:730px;margin-left:-3px;border-radius:3px;
+background:%(acc)s;box-shadow:0 0 22px 6px color-mix(in srgb,%(acc)s 45%%,transparent);opacity:0}
+.saved{position:absolute;left:0;top:0;white-space:nowrap;padding:34px 60px 40px;border-radius:34px;
+background:color-mix(in srgb,%(surf)s 80%%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.3);
+backdrop-filter:blur(24px) saturate(1.3);box-shadow:%(shadow)s;opacity:0;transform-origin:50%% 50%%}
+.saved .mask{display:block;overflow:hidden;padding:4px 6px 10px}
+.saved .txt{display:block;font-size:116px;font-weight:800;letter-spacing:-.035em;line-height:1.02;color:%(save)s}
+.saved .ul{display:block;height:9px;margin:12px 6px 0;border-radius:5px;background:%(save)s;
+transform-origin:0 50%%;transform:scaleX(0)}
 #end{position:absolute;left:0;right:0;top:40px;text-align:center;opacity:0}
 .lockup{display:inline-flex;align-items:center;gap:22px;font-size:76px;font-weight:800;letter-spacing:-.03em;line-height:1}
 .lockup .mk{width:92px;height:92px;color:%(ink)s}.lockup .up{color:%(acc)s}
@@ -334,7 +287,8 @@ font-size:64px;font-weight:750;letter-spacing:-.02em;line-height:1;color:%(ink)s
 # lets record_hero step through frames exactly, and ?t= freeze any moment.
 JS = r"""
 const $=id=>document.getElementById(id);
-const E={io:x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,out:x=>1-Math.pow(1-x,3),lin:x=>x};
+const E={io:x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,out:x=>1-Math.pow(1-x,3),lin:x=>x,
+  back:x=>1+2.70158*Math.pow(x-1,3)+1.70158*Math.pow(x-1,2)};
 function K(t,keys,e){e=E[e||'io'];if(t<=keys[0][0])return keys[0][1];
   for(let i=1;i<keys.length;i++){if(t<=keys[i][0]){const[t0,v0]=keys[i-1],[t1,v1]=keys[i];
     return v0+(v1-v0)*e((t-t0)/(t1-t0));}}return keys[keys.length-1][1];}
@@ -344,9 +298,13 @@ const VH=PANE.dash.h/DK;                     // dashboard css px visible in the 
 const S=DATA.steps,NS=S.length,LH=DATA.lh,ROW0=56,CAP=Math.floor((PANE.term.h-ROW0)/LH);
 const TS=k=>DATA.t0+k*DATA.stepSecs;         // start of fix k (0-based)
 const T_FINAL=TS(NS),T_END=T_FINAL+.95,FADE=DURATION-.45;
-// Inside a step, seconds from its start.
-const U={cap:0,lit:.05,pushIn:.1,pushed:.9,tap:1.15,pullOut:1.7,back:2.4,paste:1.9,run:2.4,
-  fx0:2.4,fx1:3.8,save:2.5,saveFly:3.5,saveGone:4.0,xf:3.95,clear:3.95,pop:4.3,popOut:5.0,capOut:4.4};
+const WX0=PANE.term.x-8,WX1=PANE.dash.x+PANE.dash.w+8;   // the wipe's sweep, both panes
+// Inside a step, seconds from its start: push in on Copy, tap, pull out while the fix
+// is pasted and run, host-headroom runs again, ONE wipe across both panes shows the
+// new run (the tool does not live-update), then what the fix saved lands and flies
+// into its tile.
+const U={lit:.05,pushIn:.1,pushed:.9,tap:1.15,pullOut:1.7,back:2.4,paste:1.9,run:2.4,
+  wipe:3.05,wipeEnd:3.85,settle:3.85,save:3.95,under:4.35,fly:5.25,flyEnd:5.75,pulse:5.7,bump:5.85,capOut:6.1};
 let M={};
 
 function type(el,t0,per,t){const cmd=el.dataset.cmd;const n=Math.max(0,Math.min(cmd.length,Math.floor((t-t0)/per)));
@@ -356,13 +314,17 @@ function rectIn(el,sy){const r=el.getBoundingClientRect();     // stage coords, 
   return {x:PANE.dash.x+r.left*DK,y:PANE.dash.y+(r.top-(sy||0))*DK,w:r.width*DK,h:r.height*DK,top:r.top,el};}
 function doc(k){return $('d'+k).contentDocument;}
 function need(el,what){if(!el)throw new Error(what);return el;}
+const wipeOf=k=>K(t_,[[TS(k)+U.wipe,0],[TS(k)+U.wipeEnd,1]]);   // global sweep 0..1 of step k
+let t_=0;
+// How far the sweep of step k has crossed a pane, 0..1.
+function crossed(k,p){const x=WX0+(WX1-WX0)*wipeOf(k);return Math.max(0,Math.min(1,(x-p.x)/p.w));}
 
 function measure(){
   M.title=$('title').getBoundingClientRect();
   M.v=[];for(let k=0;k<=NS;k++){const el=need($('s'+k+'-verdict'),'no verdict row in screen '+k);
     M.v.push({x:PANE.term.x+24,y:PANE.term.y+el.offsetTop,w:el.scrollWidth,h:LH,el});}
   M.dv=[];for(let k=0;k<=NS;k++)M.dv.push(rectIn(need(doc(k).querySelector('.verdict'),'no verdict in page '+k)));
-  M.steps=S.map((s,k)=>{const d=doc(k);
+  M.steps=S.map((s,k)=>{const d=doc(k),n=doc(k+1);
     // The fix the terminal pastes is the one whose Copy button gets tapped, at any severity.
     const cp=need([...d.querySelectorAll('.cp')].find(b=>b.dataset.cmd===s.fix),'page '+k+' has no Copy button for: '+s.fix);
     const lab=cp.querySelector('span');lab.textContent='Copied';     // size for "Copied" up front,
@@ -370,18 +332,12 @@ function measure(){
     const todo=cp.closest('.todo'),tr=todo.getBoundingClientRect();
     const docH=d.documentElement.scrollHeight;
     const sy=Math.max(0,Math.min(docH-VH,tr.top+tr.height/2-VH*.5));   // scroll so the fix shows
-    const tiles=[...d.querySelectorAll('.tile')],rows=[...d.querySelectorAll('table tr')].slice(1);
-    const named=n=>[...d.querySelectorAll('.todo')].filter(td=>td.querySelector('b span').textContent.startsWith(n+':'));
-    const nextTiles=[...doc(k+1).querySelectorAll('.tile')];
+    const nt=[...n.querySelectorAll('.tile')];
+    const tile=s.savedTile==null?null:nt[s.savedTile];
     return {sy,cp:rectIn(cp,sy),todo:rectIn(todo,sy),label:lab,btn:cp,
-      tiles:s.tiles.map(m=>({m,el:tiles[m.i],v:tiles[m.i].querySelector('.v'),bar:tiles[m.i].querySelector('.meter i')})),
-      rows:s.rows.moves.map(m=>({m,cell:rows[m.i].querySelector('td.n')})),goneRows:s.rows.gone.map(i=>rows[i]),
-      gone:s.gone.flatMap(named),goneH:s.gone.flatMap(named).map(td=>td.offsetHeight),retext:s.retext.map(([n,txt])=>({els:named(n).map(td=>td.querySelector('b span')),txt})),
-      h2:[...d.querySelectorAll('h2')].find(h=>/^Problems \(/.test(h.textContent)),
-      verdict:d.querySelector('.verdict'),
-      tail:[...d.querySelectorAll('h2')].filter(h=>h.textContent==='OK').concat([...d.querySelectorAll('.oks,.foot')]),
-      savedTo:s.saved.length?rectIn(nextTiles[s.saved[0][2]]):null};});
-  M.orig=M.steps.map(st=>({h2:st.h2?st.h2.textContent:'',retext:st.retext.map(r=>r.els.map(e=>e.textContent))}));
+      to:tile?rectIn(tile.querySelector('.v')):null,toV:tile?tile.querySelector('.v'):null,
+      settle:s.settle.map(([i,w0,w1])=>({bar:nt[i].querySelector('.meter i'),w0,w1})),
+      verdict:n.querySelector('.verdict b')};});
   document.querySelectorAll('.saved').forEach(el=>{el.dataset.w=el.offsetWidth;el.dataset.h=el.offsetHeight;});
 }
 
@@ -391,19 +347,9 @@ function ring(id,r,pad,o,s){const py=id==='ring-t'?2:pad;
   el.style.transformOrigin=(r.x+r.w/2)+'px '+(r.y+r.h/2)+'px';el.style.transform='scale('+s+')';}
 function link(a,b,o){const L=$('link');const ax=a.x+a.w+10,ay=a.y+a.h/2,bx=b.x-8,by=b.y+b.h/2;
   L.setAttribute('d','M'+ax+' '+ay+' C'+(ax+120)+' '+ay+' '+(bx-120)+' '+by+' '+bx+' '+by);L.style.opacity=o;}
-function status(marks,p){let st=marks[0][1];for(const[f,s]of marks)if(p>=f)st=s;return st;}
-const gb=v=>v.toFixed(1)+' GB';
-
-// The terminal verdict of screen k pops big in the middle of the pane, then settles.
-function pop(k,t,tIn,tOut,scroll){const v=M.v[k].el,big=K(t,[[tIn-.15,0],[tIn+.2,1],[tOut,1],[tOut+.4,0]]);
-  const vs=1+1.5*big,vw=v.scrollWidth,cy=PANE.term.h/2;
-  v.style.transform='translate('+(((PANE.term.w-vw*vs)/2-24)*big)+'px,'+((cy-(v.offsetTop-scroll)-LH/2)*big)+'px) scale('+vs+')';
-  return big;}
 
 function seek(t){
-  t=((t%DURATION)+DURATION)%DURATION;
-  const cur=Math.max(0,Math.min(NS-1,Math.floor((t-DATA.t0)/DATA.stepSecs)));   // step in play
-  const u=t-TS(cur);                                                             // its local time
+  t=((t%DURATION)+DURATION)%DURATION;t_=t;
   // ---- Beat 1 (0-2.8): the question, big, flies into the terminal and becomes the command.
   const tx=K(t,[[3.6,362],[4.25,0]]);
   const term=$('term');
@@ -419,18 +365,24 @@ function seek(t){
   const p0=$('s0-p0');const done0=type(p0.querySelector('.typed'),1.8,.045,t);
   cursor(p0,t>1.6&&!done0||(done0&&t<2.45),t);
   p0.style.transform='scale('+K(t,[[2.45,PB],[2.8,1]])+')';
-  // ---- Terminal screens. Screen k is on from when fix k-1 ran until fix k runs.
-  const on=k=>k===0?t<TS(0)+U.clear+.15:(t>=TS(k-1)+U.clear&&(k===NS||t<TS(k)+U.clear+.15));
-  for(let k=0;k<=NS;k++){const sc=$('s'+k),start=k===0?2.75:TS(k-1)+U.clear+.15;
-    // clear, then print: the old screen goes as the new one prints line by line
-    const out=k<NS?K(t,[[TS(k)+U.clear,1],[TS(k)+U.clear+.15,0]]):1;
-    sc.style.opacity=on(k)?(k===0?1:K(t,[[start-.15,0],[start,1]]))*out:0;
-    if(!on(k))continue;
+  // ---- Terminal screens and dashboard pages. Capture k is on from the wipe that
+  // revealed it until the next wipe has crossed it; later ones sit on top (DOM order).
+  for(let k=0;k<=NS;k++){
+    const sc=$('s'+k),f=$('d'+k);
+    const tc=k===0?1:crossed(k-1,PANE.term),dc=k===0?1:crossed(k-1,PANE.dash);
+    const gone=k<NS&&crossed(k,PANE.term)>=1&&crossed(k,PANE.dash)>=1;
+    sc.style.opacity=tc>0&&!gone?1:0;f.style.opacity=dc>0&&!gone?1:0;
+    sc.style.clipPath=k===0?'':'inset(0 '+(100-100*tc)+'% 0 0)';
+    f.style.clipPath=k===0?'':'inset(0 '+(100-100*dc)+'% 0 0)';
+    if(sc.style.opacity==='0')continue;
     if(k>0){const pk=$('s'+k+'-p0');pk.querySelector('.typed').textContent=pk.querySelector('.typed').dataset.cmd;cursor(pk,false,t);}
-    const tIn=k===0?2.95:TS(k-1)+U.pop,tOut=k===0?3.75:TS(k-1)+U.popOut;
     const rows=[...sc.querySelectorAll('.row[data-n]')];
     let shown=1+rows.length;
-    rows.forEach(r=>{const n=+r.dataset.n,vis=t>=start+n*.012?1:0;
+    // screen 0 prints line by line, then its verdict pops; later screens arrive whole
+    const tIn=2.95,tOut=3.75;
+    rows.forEach(r=>{const n=+r.dataset.n;
+      if(k>0){r.style.opacity=1;return;}
+      const vis=t>=2.75+n*.012?1:0;
       const dim=r.classList.contains('verdict')?1:K(t,[[tIn-.1,1],[tIn+.1,.12],[tOut,.12],[tOut+.35,1]]);
       r.style.opacity=vis*dim;});
     if(k<NS){const st=TS(k),p1=$('s'+k+'-p1'),p2=$('s'+k+'-p2');
@@ -444,19 +396,17 @@ function seek(t){
         fx.style.color=lit>.5?'var(--acc)':'';fx.style.background=tint;fx.style.boxShadow='0 0 0 6px '+tint;}}
     const scroll=Math.max(0,shown-CAP)*LH;
     sc.firstChild.style.transform='translateY('+(-scroll)+'px)';
-    pop(k,t,tIn,tOut,scroll);}
-  // ---- The dashboard: page k is on while screen k is.
+    const v=M.v[k].el;
+    if(k===0){const big=K(t,[[tIn-.15,0],[tIn+.2,1],[tOut,1],[tOut+.4,0]]),vs=1+1.5*big,vw=v.scrollWidth;
+      v.style.transform='translate('+(((PANE.term.w-vw*vs)/2-24)*big)+'px,'+((PANE.term.h/2-(v.offsetTop-scroll)-LH/2)*big)+'px) scale('+vs+')';}}
+  // the wipe line: one sweep across both panes
+  const wl=$('wipe');wl.style.opacity=0;
+  S.forEach((_,k)=>{const g=wipeOf(k);if(g>0&&g<1){wl.style.opacity=1;wl.style.left=(WX0+(WX1-WX0)*g)+'px';}});
   const dash=$('dash');
   dash.style.opacity=K(t,[[3.65,0],[4.15,1]]);
   dash.style.transform='translateX('+K(t,[[3.65,90],[4.25,0]],'out')+'px)';
-  let sy=0;
-  for(let k=0;k<=NS;k++){const f=$('d'+k);
-    const inn=k===0?1:K(t,[[TS(k-1)+U.xf,0],[TS(k-1)+U.xf+.25,1]]);
-    f.style.opacity=(k===0||t>=TS(k-1)+U.xf)&&(k===NS||t<TS(k)+U.xf+.3)?inn:0;
-    f.style.zIndex=k;}
-  // ---- Each fix: push in on its Copy button, tap, paste and run it, the numbers
-  // move, the saving lands, then both views show the new run.
-  let camX=800,camY=470,Z=1;
+  // ---- Each fix.
+  let camX=800,camY=470,Z=1,sy=0;
   S.forEach((s,k)=>{const st=TS(k),m=M.steps[k],lu=t-st;
     const push=K(t,[[st+U.pushIn,0],[st+U.pushed,1],[st+U.pullOut,1],[st+U.back,0]]);
     if(lu>-1&&lu<U.back+.1){sy=m.sy*push;
@@ -464,37 +414,30 @@ function seek(t){
       camX=800+(fx-800)*push;camY=470+(fy-470)*push;Z=1+1.05*push;}
     m.label.textContent=(t>=st+U.tap+.05&&t<st+U.tap+2.05)?'Copied':'Copy';   // the page's own 2 s
     m.btn.style.transform=(t>=st+U.tap&&t<st+U.tap+.18)?'scale(.94)':'';
-    const P=K(t,[[st+U.fx0,0],[st+U.fx1,1]]);
-    m.tiles.forEach(({m:d,el,v,bar})=>{const ss=status(d.marks,P);
-      v.textContent=gb(d.from+(d.to-d.from)*P);bar.style.width=(d.wFrom+(d.wTo-d.wFrom)*P)+'%';
-      el.className='tile '+ss;v.className='v '+ss;bar.style.background='var(--'+ss+')';});
-    m.rows.forEach(({m:d,cell})=>{cell.textContent=gb(d.from+(d.to-d.from)*P);});
-    // gone rows and cards fade, then fold away, so this page's layout is the next
-    // page's by the time they cross-fade (no ghosts of moved content)
-    const fade=K(t,[[st+U.fx0,1],[st+U.fx0+.5,0]]),col=1-K(t,[[st+U.fx0+.5,0],[st+U.fx1+.05,1]]);
-    m.goneRows.forEach(r=>{r.style.opacity=fade;r.querySelectorAll('td').forEach(c=>{
-      c.style.paddingTop=c.style.paddingBottom=(6*col)+'px';c.style.lineHeight=(1.5*col)+'';
-      c.style.fontSize=(15*col)+'px';c.style.borderBottomWidth=col>0?'':'0';});});
-    m.gone.forEach((td,i)=>{td.style.opacity=fade;td.style.overflow='hidden';
-      td.style.maxHeight=(m.goneH[i]*col)+'px';td.style.marginTop=td.style.marginBottom=(10*col)+'px';
-      td.style.paddingTop=td.style.paddingBottom=(12*col)+'px';td.style.borderLeftWidth=col>0?'':'0';});
-    m.retext.forEach((r,j)=>r.els.forEach((e,i)=>{e.textContent=P>=.5?r.txt:M.orig[k].retext[j][i];}));
-    if(m.h2)m.h2.textContent=P>=.5?'Problems ('+s.problems+')':M.orig[k].h2;
-    const out=K(t,[[st+U.xf-.2,1],[st+U.xf,0]]);     // what differs on the next page leaves first
-    m.verdict.style.opacity=out;m.tail.forEach(el=>{el.style.opacity=out;});
-    // the saving: a big heading lands, then flies to the tile that moved
-    const sv=$('saved'+k),w=+sv.dataset.w,h=+sv.dataset.h;
-    const a=K(t,[[st+U.save,0],[st+U.save+.35,1]],'out'),fl=K(t,[[st+U.saveFly,0],[st+U.saveGone,1]]);
-    const to=m.savedTo||{x:800,y:470,w:0,h:0};
-    const cx=800+(to.x+to.w/2-800)*fl,cy=470+(to.y+to.h/2-470)*fl;
-    sv.style.opacity=t<st+U.save||t>st+U.saveGone?0:a*(1-fl*fl);
-    sv.style.transform='translate('+(cx-w/2)+'px,'+(cy-h/2)+'px) scale('+((1.5-.5*a)*(1-.8*fl))+')';
-    $('c-step'+k).style.opacity=W(t,st+U.cap+.3,st+U.capOut,.3,.25);
-    $('c-step'+k).style.transform='translate(-50%,'+((1-W(t,st+U.cap+.3,st+U.capOut,.3,.25))*18)+'px)';
-    // the new page's verdict lands after the meters settle
-    if(k+1<=NS){const nv=doc(k+1).querySelector('.verdict b');nv.style.transformOrigin='0 50%';
-      nv.style.transform='scale('+(1+.18*K(t,[[st+U.xf+.25,0],[st+U.xf+.5,1],[st+U.xf+.9,0]]))+')';}});
-  [...Array(NS+1).keys()].forEach(k=>{const f=$('d'+k);f.style.transform='translateY('+(-sy*DK)+'px) scale('+DK+')';});
+    // the new page's moved bars ease their last few px into place
+    const se=K(t,[[st+U.settle,0],[st+U.settle+.45,1]],'out');
+    m.settle.forEach(({bar,w0,w1})=>{const d=Math.sign(w1-w0)*Math.min(4,Math.abs(w1-w0));
+      bar.style.width=(w1-d*(1-se))+'%';});
+    // what it saved: masked slide-up, a slight overshoot, an underline sweep, a hold,
+    // then it flies and shrinks into the tile that changed
+    const sv=$('saved'+k);
+    if(sv){const w=+sv.dataset.w,h=+sv.dataset.h,a0=st+U.save;
+      const inn=K(t,[[a0,0],[a0+.5,1]],'back'),op=K(t,[[a0,0],[a0+.18,1]]);
+      const slide=K(t,[[a0+.05,1],[a0+.5,0]],'out');
+      const fl=K(t,[[st+U.fly,0],[st+U.flyEnd,1]]);
+      const to=m.to||{x:800,y:470,w:0,h:0};
+      const cx=800+(to.x+to.w/2-800)*fl,cy=470+(to.y+to.h/2-470)*fl;
+      sv.style.opacity=t<a0||t>st+U.flyEnd?0:op*(fl<.65?1:1-(fl-.65)/.35);
+      sv.style.transform='translate('+(cx-w/2)+'px,'+(cy-h/2)+'px) scale('+((.9+.1*inn)*(1-.88*fl))+')';
+      sv.querySelector('.txt').style.transform='translateY('+(slide*105)+'%)';
+      sv.querySelector('.ul').style.transform='scaleX('+K(t,[[st+U.under,0],[st+U.under+.3,1]],'out')+')';
+      if(m.toV){m.toV.style.transformOrigin='0 60%';
+        m.toV.style.transform='scale('+(1+.16*K(t,[[st+U.pulse,0],[st+U.pulse+.15,1],[st+U.pulse+.45,0]]))+')';}}
+    $('c-step'+k).style.opacity=W(t,st+.3,st+U.capOut,.3,.25);
+    $('c-step'+k).style.transform='translate(-50%,'+((1-W(t,st+.3,st+U.capOut,.3,.25))*18)+'px)';
+    m.verdict.style.transformOrigin='0 50%';
+    m.verdict.style.transform='scale('+(1+.16*K(t,[[st+U.bump,0],[st+U.bump+.2,1],[st+U.bump+.5,0]]))+')';});
+  for(let k=0;k<=NS;k++)$('d'+k).style.transform='translateY('+(-sy*DK)+'px) scale('+DK+')';
   // tap ripple
   const rip=$('ripple');rip.style.opacity=0;
   S.forEach((s,k)=>{const rt=(t-TS(k)-U.tap)/.55,m=M.steps[k];
