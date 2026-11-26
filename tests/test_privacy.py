@@ -151,6 +151,30 @@ class PrivacyScanTest(unittest.TestCase):
         r = self.scan("--generic-only", terms=os.path.join(self.tmp.name, "nope"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def commit_as_committer(self, committer_email):
+        self.fresh("committer")
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("fine\n")
+        git(self.repo, "add", "a.txt")
+        env = dict(os.environ, GIT_AUTHOR_NAME="x", GIT_AUTHOR_EMAIL="1+x@users.noreply.github.com",
+                   GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL=committer_email)
+        subprocess.run(["git", "commit", "-q", "-m", "c"], cwd=self.repo, env=env, check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_github_web_merge_committer_is_allowed(self):
+        self.commit_as_committer("noreply@github.com")
+        r = self.scan("--generic-only", terms="")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.strip().endswith("privacy scan: clean"), r.stdout)
+
+    def test_other_github_addresses_still_flagged(self):
+        self.commit_as_committer("support@" + "github.com")
+        self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
+
+    def test_lookalike_noreply_still_flagged(self):
+        self.commit_as_committer("noreply@github.com." + "evil.io")
+        self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,9 @@
 # else ~/.config/host-headroom-dev/private-terms. That list is private and never
 # lives in the repo. The scan prints locations only, never the matched text.
 # Generic leaks: home-directory paths other than the documented examples, and
-# email addresses other than noreply ones.
+# email addresses other than noreply@anthropic.com, noreply@github.com (the
+# committer on GitHub web merges), *@users.noreply.github.com and reserved
+# example domains.
 # Binary files are scanned as bytes (NUL bytes become newlines).
 # Exit: 0 clean, 1 hits, 2 cannot run or a step failed (never a silent pass).
 set -u
@@ -50,7 +52,7 @@ function generic(l,   rest, tok, hit) {
   rest = l
   while (match(rest, /[a-z0-9._%+-]+@[a-z0-9-][a-z0-9.-]*\.[a-z][a-z]+/)) {
     tok = substr(rest, RSTART, RLENGTH)
-    if (tok != "noreply@anthropic.com" && tok !~ /@users\.noreply\.github\.com$/ &&
+    if (tok != "noreply@anthropic.com" && tok != "noreply@github.com" && tok !~ /@users\.noreply\.github\.com$/ &&
         tok !~ /@([a-z0-9-]+\.)*example\.(com|org|net)$/) hit = 1
     rest = substr(rest, RSTART + RLENGTH)
   }
