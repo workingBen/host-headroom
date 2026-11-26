@@ -38,7 +38,7 @@ PLANTS = {  # plant id -> (what was planted, the check that should name it)
     "big_log": ("Big log file", "logs"),
     "render_bundle": ("Remotion render bundle", "leftovers"),
     "stale_worktree": ("Stale worktree", "worktrees"),
-    "busy_worktree": ("Busy worktree", None),
+    "busy_worktree": ("Busy worktree (must be refused)", "#worktree-command"),
     "stuck_test": ("Stuck test run", "stuck_tests"),
     "server_left": ("Dev server left running", "servers"),
     "orphan": ("Orphaned process", "orphans"),
@@ -48,6 +48,13 @@ PLANTS = {  # plant id -> (what was planted, the check that should name it)
 }
 STATUS = {"named": "Named", "flagged_unnamed": "Flagged, not named", "missed": "Missed",
           "known_gap": "Known gap", "n/a": "Not applicable"}
+# The busy worktree is not a check finding: the harness runs
+# `host-headroom worktree PATH`, which must exit 1 and name the busy pid
+# (hhwild/score.py _grade_worktree). Its statuses read accordingly.
+# Kept short so six runs still fit across at 1280; the definition spells it out.
+PLANT_STATUS = {"busy_worktree": {"named": "Refused, named it",
+                                  "flagged_unnamed": "Refused, unnamed",
+                                  "missed": "Not refused"}}
 FIT = {"correct": "Correct", "false_room": "False room", "false_no_room": "False no room",
        "n/a": "Not graded"}
 
@@ -177,6 +184,10 @@ def render_checks():
 
 
 # ---------------------------------------------------------------- results
+def _labels(plant):
+    return dict(STATUS, **PLANT_STATUS.get(plant, {}))
+
+
 def _plant_ids(machine):
     """Known plants in a fixed order, then any others by name."""
     seen = {p for r in machine.get("runs", []) for p in r.get("plants", {})}
@@ -204,7 +215,7 @@ def _short_date(iso):
 def _misses(runs):
     out = []
     for i, run in enumerate(runs, 1):
-        bits = ["%s: %s" % (PLANTS.get(p, (p,))[0], STATUS.get(s, s).lower())
+        bits = ["%s: %s" % (PLANTS.get(p, (p,))[0], _labels(p).get(s, s).lower())
                 for p, s in run.get("plants", {}).items()
                 if s not in ("named", "n/a")]
         if run.get("fit") in ("false_room", "false_no_room"):
@@ -226,14 +237,15 @@ def render_machine(m):
     rows = []
     for p in plants:
         label, check = PLANTS.get(p, (p, None))
-        name = ('<a href="checks.html#%s">%s</a>' % (check, e(label)) if check
+        href = check if check and check.startswith("#") else "checks.html#%s" % check
+        name = ('<a href="%s">%s</a>' % (href, e(label)) if check
                 else e(label))
         cells = []
         for r in runs:
             s = r.get("plants", {}).get(p)
             cells.append('<td data-plant="%s" data-run="%s" data-status="%s">%s</td>'
                          % (e(p), e(r.get("run_id", "")), e(s or "none"),
-                            status_cell(s, STATUS) if s else
+                            status_cell(s, _labels(p)) if s else
                             '<span class="st s-na">not run</span>'))
         rows.append('<tr><th scope="row">%s</th>%s</tr>' % (name, "".join(cells)))
     rows.append('<tr><th scope="row">Memory test</th>%s</tr>' % "".join(

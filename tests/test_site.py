@@ -147,6 +147,26 @@ class TestBuild(Built):
         self.assertIn("Flagged, not named", html)
         self.assertIn("FAIL", html)
 
+    def test_busy_worktree_reads_as_a_refusal(self):
+        """It is graded by `host-headroom worktree PATH` refusing, not by a check
+        naming it, so it must not read as "Named" (flagged for removal)."""
+        data = copy.deepcopy(EXPORT)
+        data["machines"][0]["runs"][0]["plants"]["busy_worktree"] = "named"
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "export.json")
+            with open(src, "w") as f:
+                json.dump(data, f)
+            out = os.path.join(d, "out")
+            build(out, src)
+            html = read(os.path.join(out, "results.html"))
+        self.assertIn("Busy worktree (must be refused)", html)
+        cell = re.search(r'<td data-plant="busy_worktree"[^>]*>(.*?)</td>', html).group(1)
+        self.assertIn("Refused, named it", cell)
+        self.assertIn("refused and named the busy process", html)
+        self.assertNotIn(">Named<", cell.replace("</svg>", ">"))
+        self.assertIn('id="worktree-command"', html)
+        self.assertIn("host-headroom worktree PATH", html)
+
     def test_results_page_says_what_is_still_to_come(self):
         html = read(os.path.join(self.out, "results.html"))
         self.assertIn("Linux", html)

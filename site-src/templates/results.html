@@ -19,10 +19,11 @@ $machines
 <section id="rules"><div class="wrap narrow">
 <h2>How a run is graded</h2>
 <dl class="defs">
-<div><dt>Named</dt><dd>The right check went amber or red and its text names the planted thing (the file, process or worktree).</dd></div>
+<div><dt>Named</dt><dd>The right check went amber or red and its text names the planted thing (the file, process or worktree). The busy worktree is graded another way; see <a href="#worktree-command">Busy worktree</a> below.</dd></div>
 <div><dt>Flagged, not named</dt><dd>The right check went amber or red but did not say which thing. It counts against the run.</dd></div>
 <div><dt>Missed</dt><dd>The right check said everything was fine. It counts against the run.</dd></div>
 <div><dt>Known gap</dt><dd>Something host-headroom is documented as unable to name on that machine. Listed plainly, not counted as a miss.</dd></div>
+<div id="worktree-command"><dt>Busy worktree</dt><dd>Graded differently: a worktree with a process running in it is planted, and the harness runs <code>host-headroom worktree PATH</code> on it. That command must refuse (exit 1) and name the busy process. <b>Refused, named it</b> means it refused and named the busy process, a pass; <b>Refused, unnamed</b> means it refused without naming the process; <b>Not refused</b> would mean it called a busy worktree safe to remove. The old-worktrees check never lists a busy worktree at all.</dd></div>
 <div><dt>Not applicable</dt><dd>The plant does not exist there, such as Chrome copies on Linux.</dd></div>
 <div><dt>Memory test</dt><dd>The fit trial. When the verdict says there is room, the harness holds one session&rsquo;s worth of memory for a few minutes and watches for signs it did not fit, such as rising memory pressure. <b>False room</b> means the verdict said there was room and the machine ran short; <b>false no room</b> means it said no room when a session would have fit.</dd></div>
 <div><dt>False all-clear</dt><dd>A check said fine, the text report had no Problems section, or the session-start warning stayed silent while a planted problem applied. There must be none.</dd></div>

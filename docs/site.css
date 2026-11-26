@@ -134,12 +134,13 @@ pre { margin: 10px 0 12px; padding: 14px 18px; background: var(--codebg); border
 .stats span { color: var(--mut); }
 .callout { margin: 0 0 24px; padding: 2px 0 2px 18px; border-left: 3px solid var(--amber); max-width: 760px; }
 .matrix { font-size: 16px; }
-.matrix th, .matrix td { padding: 10px 14px 10px 0; white-space: nowrap; }
+.matrix th, .matrix td { padding: 10px 10px 10px 0; white-space: nowrap; }
 .matrix thead th { text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--ink); line-height: 1.45; }
 .matrix thead .when { color: var(--mut); font-weight: 400; }
 .matrix thead .st { font-size: 14px; letter-spacing: .08em; font-weight: 600; }
 .matrix tbody th a { color: var(--ink); text-decoration-color: var(--line); }
 .matrix tbody th a:hover { color: var(--acc); }
+.matrix tbody th { white-space: normal; min-width: 140px; max-width: 170px; }
 .matrix tbody th { position: sticky; left: 0; background: var(--bg); padding-right: 18px; }
 .st { display: inline-flex; align-items: center; gap: 6px; }
 .st svg { width: 16px; height: 16px; flex: none; }
