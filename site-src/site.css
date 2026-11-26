@@ -41,7 +41,10 @@ nav .wrap { display: flex; align-items: center; justify-content: space-between; 
 .links a[aria-current="page"] { color: var(--ink); font-weight: 600; }
 
 /* hero (G1 pick A: question, then proof) */
-.hero .wrap { display: grid; grid-template-columns: 1fr 1.05fr; gap: 56px; align-items: center; padding-top: 64px; padding-bottom: 64px; }
+.hero .wrap { display: grid; grid-template-columns: 1fr 1.05fr; gap: 40px 56px; align-items: start; padding-top: 64px; padding-bottom: 64px; }
+.hero h1 { margin-bottom: 0; }
+.hero-video { grid-column: 1 / -1; margin-top: 12px; }
+.hero-video video, .hero-video img { display: block; width: 100%; height: auto; }
 .hero .wrap > * { min-width: 0; }
 h1 { margin: 0 0 18px; font: 700 60px/1.04 var(--sans); letter-spacing: -.03em; }
 .eyebrow { margin: 0 0 14px; font: 600 15px/1.2 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--acc); }
@@ -191,6 +194,8 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
   .facts li { border: 0; padding: 0; margin: 0 0 4px; width: 100%; }
   .term { border-radius: 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .term img { width: 784px; max-width: none; }
+  .hero-video .term { overflow: hidden; }
+  .hero-video video, .hero-video img { width: 100%; max-width: 100%; }
   section { padding: 52px 0; }
   h2 { font-size: 30px; }
   .intro { font-size: 19px; }

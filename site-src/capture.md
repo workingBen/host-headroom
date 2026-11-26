@@ -26,8 +26,8 @@ python3 site-src/term_svg.py docs/assets/shots/raw/before.txt \
 
 Repeat for `verdict-after-*` (after.txt) and `worktrees-*` (worktrees.txt, title `wt headroom`).
 
-The animated before-and-after (README top and the site hero) is made from the same two
-files, never by hand:
+The animated terminal-only before-and-after SVG (kept as a lightweight alternative to the
+hero GIF; nothing links it now) is made from the same two files, never by hand:
 
 ```
 python3 site-src/term_svg.py docs/assets/shots/raw/before.txt \
@@ -40,6 +40,32 @@ before.txt. Then refresh the README results block: `python3 site-src/build.py --
 The renderer colors the verdict line (the first non-blank line after the header), red
 `✗` lines and amber `!` lines. Output is deterministic, so re-rendering unchanged text
 produces identical files.
+
+## Animated hero (GIF and MP4)
+
+The README's top picture (`hero.gif`, `hero-dark.gif`) and the site hero video
+(`hero.mp4`, `hero-poster.png`) show the terminal and the web dashboard side by side.
+Both panes come from the raw captures, never by hand: the terminal is
+`raw/before.txt` and `raw/after.txt`, and the dashboard is `raw/before.html` and
+`raw/after.html`, which are `host-headroom --html` for the same two moments:
+
+```
+host-headroom > docs/assets/shots/raw/before.txt
+host-headroom --html docs/assets/shots/raw/before.html
+# run exactly the one fix command it printed
+host-headroom > docs/assets/shots/raw/after.txt
+host-headroom --html docs/assets/shots/raw/after.html
+
+PLAYWRIGHT=/path/to/node_modules/playwright \
+  python3 site-src/record_hero.py --dark --master ~/hero-master
+```
+
+`record_hero.py` builds the 1600x900 stage (`site-src/hero_stage.py`; open its output
+with `?t=4.6` to freeze a moment), steps it frame by frame in Chromium, and encodes with
+ffmpeg. It refuses a GIF over 5 MB or a poster over 300 KB. `--master` also writes a
+1920x1080 `hero-1080.mp4` for the video edit; keep that out of the repo. The stage
+expects exactly one `$ ` fix line in before.txt (the command it pastes and runs) and a
+dashboard with a Copy button for it.
 
 ## Screenshots (PNG)
 
@@ -62,18 +88,21 @@ The docs site shipped before the real captures (steps above) were made. These ar
 stand-ins; replace each with the real thing, keeping the file name, then run
 `python3 site-src/build.py` and `python3 -m unittest discover -s tests`.
 
-- `docs/assets/shots/raw/before.txt`, `raw/after.txt`: a SAMPLE made by
-  `python3 site-src/demo_capture.py docs/assets/shots/raw`, which runs host-headroom's own
-  `readings()` and `render_text()` on canned readings (8 GB Mac, disk under the 15 GB
-  floor, a 3.6 GB log; the printed fix empties it). Replace both with the real captures
-  (and drop `test_raw_text_is_the_demo_capture`), then re-render `verdict-before-*`, `verdict-after-*` and
-  `verdict-animated-*` with the commands above (tests check all six match the raw text).
+- `docs/assets/shots/raw/before.txt`, `raw/after.txt`, `raw/before.html`, `raw/after.html`:
+  a SAMPLE made by `python3 site-src/demo_capture.py docs/assets/shots/raw`, which runs
+  host-headroom's own `readings()`, `render_text()` and `render_html()` on canned readings
+  (8 GB Mac with a 256 GB disk, disk under the 15 GB floor, a 3.6 GB log; the printed fix
+  empties it). Replace all four with the real captures (and drop
+  `test_raw_text_is_the_demo_capture` and `test_raw_html_is_the_demo_capture`), then
+  re-render `verdict-before-*`, `verdict-after-*` and `verdict-animated-*` with the
+  commands above (tests check all six match the raw text) and re-record the hero.
 - `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the
   tool's own message formats with demo paths and pids. Replace each with the matching
   lines from the raw captures (a check that was not red or amber in the capture keeps
   its sample, and the page labels it "Sample output").
-- The hero caption on `docs/index.html` ("Sample output on a demo Mac. A real capture
-  replaces it before launch.") lives in `site-src/templates/index.html`; change it when
-  the real capture (or the animated SVG) goes in.
+- The hero caption on `docs/index.html` ("Sample output on a demo Mac; a real capture
+  replaces it before launch.") lives in `site-src/templates/index.html`, and the README
+  caption under the GIF says "Sample output on a demo Mac."; change both when the real
+  capture goes in.
 - Not made yet, so the site has no slot for them: `dashboard-1440.png`,
   `dashboard-390.png`, `brief-warning.png`.

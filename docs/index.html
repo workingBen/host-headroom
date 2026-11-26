@@ -24,14 +24,15 @@
 <header class="hero"><div class="wrap"><div>
 <p class="eyebrow">For AI coding agents</p>
 <h1>Is there room for one more agent?</h1>
+</div><div>
 <p class="lede">host-headroom checks your machine and answers in one line: <b>room for N</b>, <b>room if you free X GB</b>, or <b>no room</b>. It names exactly why and prints the command that fixes it.</p>
 <div class="cmd"><code id="install-cmd">pipx install git+https://github.com/workingBen/host-headroom</code><button class="copy" type="button" data-copy="install-cmd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span></button></div>
 <a class="alt" href="#install">Or add it to Claude Code <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
 <ul class="facts"><li>Read-only</li><li>One Python file, no dependencies</li><li>macOS, Linux, containers</li></ul>
-</div><div>
-<figure class="shot" id="hero-shot"><div class="term"><picture><source srcset="assets/shots/verdict-animated-dark.svg" media="(prefers-color-scheme: dark)"><img src="assets/shots/verdict-animated-light.svg" width="840" height="428" alt="host-headroom output: ROOM IF YOU FREE 3.6 GB. Disk is under the 15 GB floor, and one more agent fits after emptying a 3.6 GB development log; the command that empties it lights up. After running that command, it says ROOM FOR 2."></picture></div>
-<figcaption class="cap">Before and after the printed fix. Sample output on a demo Mac; a real capture replaces it before launch.</figcaption></figure>
-</div></div></header>
+</div>
+<figure class="shot hero-video" id="hero-shot"><div class="term"><video autoplay muted loop playsinline preload="auto" width="1600" height="900" poster="assets/shots/hero-poster.png" aria-label="Side by side: host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 3.6 GB. The dashboard's Copy button copies the printed fix, which empties a 3.6 GB log; run it, ask again, and both say ROOM FOR 2."><source src="assets/shots/hero.mp4" type="video/mp4"><img src="assets/shots/hero.gif" width="960" height="540" alt="host-headroom in the terminal and its web dashboard: ROOM IF YOU FREE 3.6 GB, then after the printed fix, ROOM FOR 2."></video></div>
+<figcaption class="cap">The same answer in the terminal and the web dashboard, before and after the printed fix. Sample output on a demo Mac; a real capture replaces it before launch.</figcaption></figure>
+</div></header>
 
 <section id="steps"><div class="wrap">
 <h2>Three steps, every time</h2>
@@ -217,6 +218,11 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     });
   });
 });
+var hero = document.querySelector("#hero-shot video");
+if (hero && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  hero.removeAttribute("autoplay");
+  hero.pause();
+}
 </script>
 </body>
 </html>

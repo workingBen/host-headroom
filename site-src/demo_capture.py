@@ -3,6 +3,9 @@
 
     python3 site-src/demo_capture.py docs/assets/shots/raw
 
+writes before.txt / after.txt (`host-headroom`) and before.html / after.html
+(`host-headroom --html`) for the same two readings.
+
 Until the real capture on the clean account replaces them (capture.md), the shots
 show a demo Mac. This makes that demo honest: the text is not typed by hand, it is
 host-headroom's own readings() and render_text() run against canned readings, with
@@ -37,6 +40,7 @@ LOG_BYTES = int(3.6 * GB)
 FREE_BEFORE = int(13.6 * GB)
 FREE_AFTER = FREE_BEFORE + LOG_BYTES
 AVAILABLE = 5 * GB
+DISK_TOTAL_GB = 256      # the demo Mac's disk; never this machine's own
 
 
 def _etime(secs):
@@ -79,23 +83,23 @@ class DemoMac(hh.Probe):
         return False
 
 
-def _capture(root, *, free, later, now):
+def _readings(root, *, free, later, now):
     cfg = hh._build({"roots": [root],
                      # Checks that read this machine's own folders are off; the
                      # demo has nothing of theirs to show.
                      "disabled": ["worktrees", "test_dbs", "chrome_copies", "leftovers",
                                   "agent_files"]})
-    real_free = hh.disk_free
+    real_free, real_total = hh.disk_free, hh._disk_total
     hh.disk_free = lambda probe, env: free
+    hh._disk_total = lambda probe: DISK_TOTAL_GB * GB
     try:
-        r = hh.readings(DemoMac(os.path.join(root, "shop"), later), cfg, cache={}, now=now)
+        return hh.readings(DemoMac(os.path.join(root, "shop"), later), cfg, cache={}, now=now)
     finally:
-        hh.disk_free = real_free
-    return hh.render_text(r).replace(root, SHOWN_ROOT)
+        hh.disk_free, hh._disk_total = real_free, real_total
 
 
-def capture():
-    """(before text, after text)."""
+def _both(render):
+    """(before, after) as rendered by host-headroom's own render_text or render_html."""
     old_tz = os.environ.get("TZ")
     os.environ["TZ"] = TZ
     time.tzset()
@@ -106,18 +110,28 @@ def capture():
             os.makedirs(os.path.dirname(log))
             with open(log, "wb") as f:
                 f.truncate(LOG_BYTES)          # sparse: no real disk is used
-            before = _capture(root, free=FREE_BEFORE, later=0, now=BEFORE_AT)
+            before = render(_readings(root, free=FREE_BEFORE, later=0, now=BEFORE_AT))
             with open(log, "wb"):
                 pass                           # the printed fix: `: > development.log`
-            after = _capture(root, free=FREE_AFTER, later=AFTER_AT - BEFORE_AT,
-                             now=AFTER_AT)
+            after = render(_readings(root, free=FREE_AFTER, later=AFTER_AT - BEFORE_AT,
+                                     now=AFTER_AT))
     finally:
         if old_tz is None:
             os.environ.pop("TZ", None)
         else:
             os.environ["TZ"] = old_tz
         time.tzset()
-    return before, after
+    return before.replace(root, SHOWN_ROOT), after.replace(root, SHOWN_ROOT)
+
+
+def capture():
+    """(before text, after text): what `host-headroom` prints."""
+    return _both(hh.render_text)
+
+
+def capture_html():
+    """(before page, after page): what `host-headroom --html OUT` writes."""
+    return _both(hh.render_html)
 
 
 def main(argv=None):
@@ -125,9 +139,10 @@ def main(argv=None):
     if len(argv) != 1:
         print("usage: demo_capture.py OUT_DIR", file=sys.stderr)
         return 2
-    before, after = capture()
-    for name, text in (("before", before), ("after", after)):
-        path = os.path.join(argv[0], name + ".txt")
+    (before, after), (before_html, after_html) = capture(), capture_html()
+    for name, text in (("before.txt", before), ("after.txt", after),
+                       ("before.html", before_html), ("after.html", after_html)):
+        path = os.path.join(argv[0], name)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         print(path)

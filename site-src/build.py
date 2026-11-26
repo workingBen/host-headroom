@@ -86,6 +86,11 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     });
   });
 });
+var hero = document.querySelector("#hero-shot video");
+if (hero && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  hero.removeAttribute("autoplay");
+  hero.pause();
+}
 </script>"""
 
 e = html.escape

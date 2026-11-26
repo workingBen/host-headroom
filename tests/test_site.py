@@ -126,7 +126,7 @@ class TestBuild(Built):
     def test_local_links_and_images_exist(self):
         for page in PAGES:
             html = read(os.path.join(self.out, page))
-            for ref in re.findall(r'(?:src|href|srcset)="([^"#]+)', html):
+            for ref in re.findall(r'(?:src|href|srcset|poster)="([^"#]+)', html):
                 if re.match(r"[a-z]+:", ref):
                     continue
                 target = ref.split("?")[0]
@@ -199,6 +199,8 @@ class TestClean(Built):
         for page in PAGES:
             html = read(os.path.join(self.out, page))
             for src in re.findall(r"<script[^>]*\ssrc=\"([^\"]*)\"", html):
+                self.assertFalse(re.match(r"(https?:)?//", src), "%s: %s" % (page, src))
+            for src in re.findall(r"<(?:video|source|img)[^>]*\s(?:src|poster)=\"([^\"]*)\"", html):
                 self.assertFalse(re.match(r"(https?:)?//", src), "%s: %s" % (page, src))
             self.assertNotRegex(html, r"<link[^>]+href=\"(https?:)?//")
         css = read(os.path.join(self.out, "site.css"))
