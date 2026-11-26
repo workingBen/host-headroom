@@ -383,6 +383,46 @@ class Html(unittest.TestCase):
         self.assertLess(page.index("class=\"verdict"), page.index("<h2>Running now"))
         self.assertIn("kill 400", page)
 
+    def page(self):
+        probe = MacProbe()
+        big = os.path.join(tempfile.mkdtemp(), "big")
+        with open(big, "w") as f:
+            f.write("x" * 100)
+        c = cfg(watch=[{"label": "Cache", "paths": [big], "warn": "1B", "red": "1GB",
+                        "fix": "Empty it.", "cmd": "rm -rf cache"}])
+        return render_html(readings(probe, c, cache={}, now=NOW))
+
+    def test_header_has_ceiling_mark_wordmark_and_meta(self):
+        page = self.page()
+        header = re.search(r'<header class="bar">(.*?)</header>', page, re.S)
+        self.assertIsNotNone(header)
+        self.assertRegex(header[1], r'<span class="brand"><svg class="mk"[^>]*aria-hidden="true"')
+        self.assertIn('M6 7 H58', header[1])           # the Ceiling line
+        self.assertIn("host-headroom</span>", header[1])
+        self.assertRegex(header[1], r'<span class="meta">1\.0\.\d+ · ')
+        self.assertNotIn("<h1>", page)
+
+    def test_main_numbers_carry_their_state(self):
+        page = self.page()
+        values = re.findall(r'<div class="v ([a-z]+)">', page)
+        self.assertEqual(len(values), 3)
+        self.assertTrue(set(values) <= {"ok", "warn", "red", "unknown"})
+        for st in ("ok", "warn", "red", "unknown"):
+            self.assertRegex(page, r"\.v\.%s\{color:var\(--%s\)\}" % (st, st))
+
+    def test_problem_rows_keep_left_bar_and_gain_an_icon(self):
+        page = self.page()
+        rows = re.findall(r'<div class="todo (red|warn)"><b><svg class="ic"', page)
+        self.assertTrue(rows)
+        self.assertEqual(len(rows), page.count('<div class="todo '))
+        self.assertRegex(page, r"\.todo\{border-left:5px solid")
+        self.assertNotRegex(page, r"[\U0001F300-\U0001FAFF☀-➿]")  # no emoji
+        self.assertRegex(page, r'<button type="button" class="cp" data-cmd="[^"]*"><svg class="ic"')
+
+    def test_no_colored_rules_between_the_cards(self):
+        page = self.page()
+        self.assertNotRegex(page, r"\.tile[^{]*\{[^}]*border-top")
+
 
 class Cli(unittest.TestCase):
     def run_main(self, argv, probe=None):
