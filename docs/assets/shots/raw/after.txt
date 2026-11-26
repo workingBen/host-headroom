@@ -7,4 +7,6 @@ Running now         memory   where                  age     state
   claude            0.6 GB   shop                   26 h    active
   claude            0.7 GB   shop                   4 days  idle
 
-Nothing to fix.
+Problems
+  ! Disk space               17.2 GB free
+      free space is within twice the 15 GB floor

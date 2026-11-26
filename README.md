@@ -19,8 +19,8 @@
 
 <h3 align="center">One read-only command that tells you whether another AI coding agent fits on this machine, names exactly why, and prints the fix.</h3>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/verdict-animated-dark.svg"><img src="docs/assets/shots/verdict-animated-light.svg" width="100%" alt="host-headroom says ROOM IF YOU FREE 1.4 GB, lists the problems and lights up the fix command; after running that fix it says ROOM FOR 2."></picture></p>
-<p align="center"><sub><b>Before:</b> room only if you free 1.4 GB, with the command that frees it. <b>After the fix:</b> room for 2. Sample output on a demo Mac.</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/verdict-animated-dark.svg"><img src="docs/assets/shots/verdict-animated-light.svg" width="100%" alt="host-headroom says ROOM IF YOU FREE 3.6 GB: disk is under its 15 GB floor and a 3.6 GB log can go. It lights up the command that empties the log; after running it, it says ROOM FOR 2."></picture></p>
+<p align="center"><sub><b>Before:</b> disk under the floor, room only if you free 3.6 GB, with the command that frees it. <b>After the fix:</b> room for 2. Sample output on a demo Mac.</sub></p>
 
 ## Quick start
 

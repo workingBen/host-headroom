@@ -62,9 +62,11 @@ The docs site shipped before the real captures (steps above) were made. These ar
 stand-ins; replace each with the real thing, keeping the file name, then run
 `python3 site-src/build.py` and `python3 -m unittest discover -s tests`.
 
-- `docs/assets/shots/raw/before.txt`, `raw/after.txt`: demo text extracted from the G1
-  review's `before-*.svg` / `after-*.svg` (`/Users/alex` paths). Replace both with the
-  real captures, then re-render `verdict-before-*`, `verdict-after-*` and
+- `docs/assets/shots/raw/before.txt`, `raw/after.txt`: a SAMPLE made by
+  `python3 site-src/demo_capture.py docs/assets/shots/raw`, which runs host-headroom's own
+  `readings()` and `render_text()` on canned readings (8 GB Mac, disk under the 15 GB
+  floor, a 3.6 GB log; the printed fix empties it). Replace both with the real captures
+  (and drop `test_raw_text_is_the_demo_capture`), then re-render `verdict-before-*`, `verdict-after-*` and
   `verdict-animated-*` with the commands above (tests check all six match the raw text).
 - `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the
   tool's own message formats with demo paths and pids. Replace each with the matching

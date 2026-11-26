@@ -186,6 +186,16 @@ class AnimatedSvgTest(unittest.TestCase):
         self.assertTrue(10 <= total <= 16, total)
         self.assertGreaterEqual(term_svg.last_hold(BEFORE, AFTER), 2.8)
 
+    def test_verdict_lands_big_and_holds(self):
+        svg = self.render()
+        for run in ("b", "a"):
+            land = re.search(r"@keyframes k%s1\{(.*?)\}\}" % run, svg).group(1)
+            stops = re.findall(r"([\d.]+)%\{[^}]*scale\(([\d.]+)\)", land)
+            total = float(re.search(r"animation:kbefore ([\d.]+)s", svg).group(1))
+            big = [float(p) * total / 100 for p, s in stops if float(s) == term_svg.LAND_SCALE]
+            self.assertGreaterEqual(len(big), 2, land)
+            self.assertGreaterEqual(big[-1] - big[0], 0.8 - 0.01)
+
     def test_fix_command_is_highlighted_in_mint(self):
         svg = self.render()
         bands = [r for r in group(svg, "before").iter(NS + "rect") if "fix" in (r.get("class") or "")]

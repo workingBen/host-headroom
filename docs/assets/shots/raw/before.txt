@@ -1,15 +1,16 @@
 host-headroom 1.0 · Mac, 8 GB · Nov 25, 9:25 PM
 
-ROOM IF YOU FREE 1.4 GB
-  1 more agent fits after: quit Chrome (1.4 GB)
+ROOM IF YOU FREE 3.6 GB
+  1 more agent fits after: empty the big logs (3.6 GB)
 
 Running now         memory   where                  age     state
   claude            0.6 GB   shop                   26 h    active
   claude            0.7 GB   shop                   4 days  idle
 
 Problems
-  ✗ Disk space               2.1 GB free
-      free space is below the 8 GB floor
-      $ rm -rf /Users/alex/code/shop/node_modules/.cache
-  ! Memory                   1.7 GB free of 8 GB · swap 1.0/2.0 GB
-      21% of memory is available; room is getting tight
+  ✗ Disk space               13.6 GB free
+      under the 15 GB floor for a new agent's installs and logs
+  ! Big logs                 1 over 100 MB
+      /Users/alex/code/shop/log/development.log (3.60 GB)
+      Empty the log files you don't need; they grow without limit.
+      $ : > /Users/alex/code/shop/log/development.log

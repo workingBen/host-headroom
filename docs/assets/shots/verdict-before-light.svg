@@ -1,21 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="840" height="406" viewBox="0 0 840 406" role="img" aria-label="host-headroom">
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="428" viewBox="0 0 840 428" role="img" aria-label="host-headroom">
 <style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;font-size:15px;fill:#1f2328;white-space:pre}.dim{fill:#656d76}.red{fill:#cf222e;font-weight:700}.amber{fill:#9a6700;font-weight:700}.green{fill:#1a7f37;font-weight:700}.title{fill:#656d76;font-size:13px;text-anchor:middle}</style>
-<rect x="0.5" y="0.5" width="839" height="405" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="0.5" y="0.5" width="839" height="427" rx="10" fill="#ffffff" stroke="#d0d7de"/>
 <path d="M0.5 40 V10.5 a10 10 0 0 1 10 -10 H829 a10 10 0 0 1 10 10 V40 Z" fill="#f1f3f5" stroke="#d0d7de"/>
 <circle cx="22" cy="20" r="6" fill="#ff5f57"/>
 <circle cx="42" cy="20" r="6" fill="#febc2e"/>
 <circle cx="62" cy="20" r="6" fill="#28c840"/>
 <text class="title" x="420.0" y="25">host-headroom</text>
 <text class="dim" x="24" y="72" xml:space="preserve" textLength="423.0" lengthAdjust="spacing">host-headroom 1.0 · Mac, 8 GB · Nov 25, 9:25 PM</text>
-<text class="amber" x="24" y="116" xml:space="preserve" textLength="207.0" lengthAdjust="spacing">ROOM IF YOU FREE 1.4 GB</text>
-<text x="24" y="138" xml:space="preserve" textLength="423.0" lengthAdjust="spacing">  1 more agent fits after: quit Chrome (1.4 GB)</text>
+<text class="amber" x="24" y="116" xml:space="preserve" textLength="207.0" lengthAdjust="spacing">ROOM IF YOU FREE 3.6 GB</text>
+<text x="24" y="138" xml:space="preserve" textLength="486.0" lengthAdjust="spacing">  1 more agent fits after: empty the big logs (3.6 GB)</text>
 <text x="24" y="182" xml:space="preserve" textLength="585.0" lengthAdjust="spacing">Running now         memory   where                  age     state</text>
 <text x="24" y="204" xml:space="preserve" textLength="594.0" lengthAdjust="spacing">  claude            0.6 GB   shop                   26 h    active</text>
 <text x="24" y="226" xml:space="preserve" textLength="576.0" lengthAdjust="spacing">  claude            0.7 GB   shop                   4 days  idle</text>
 <text x="24" y="270" xml:space="preserve" textLength="72.0" lengthAdjust="spacing">Problems</text>
-<text class="red" x="24" y="292" xml:space="preserve" textLength="360.0" lengthAdjust="spacing">  ✗ Disk space               2.1 GB free</text>
-<text x="24" y="314" xml:space="preserve" textLength="360.0" lengthAdjust="spacing">      free space is below the 8 GB floor</text>
-<text x="24" y="336" xml:space="preserve" textLength="504.0" lengthAdjust="spacing">      $ rm -rf /Users/alex/code/shop/node_modules/.cache</text>
-<text class="amber" x="24" y="358" xml:space="preserve" textLength="594.0" lengthAdjust="spacing">  ! Memory                   1.7 GB free of 8 GB · swap 1.0/2.0 GB</text>
-<text x="24" y="380" xml:space="preserve" textLength="495.0" lengthAdjust="spacing">      21% of memory is available; room is getting tight</text>
+<text class="red" x="24" y="292" xml:space="preserve" textLength="369.0" lengthAdjust="spacing">  ✗ Disk space               13.6 GB free</text>
+<text x="24" y="314" xml:space="preserve" textLength="567.0" lengthAdjust="spacing">      under the 15 GB floor for a new agent's installs and logs</text>
+<text class="amber" x="24" y="336" xml:space="preserve" textLength="378.0" lengthAdjust="spacing">  ! Big logs                 1 over 100 MB</text>
+<text x="24" y="358" xml:space="preserve" textLength="513.0" lengthAdjust="spacing">      /Users/alex/code/shop/log/development.log (3.60 GB)</text>
+<text x="24" y="380" xml:space="preserve" textLength="594.0" lengthAdjust="spacing">      Empty the log files you don't need; they grow without limit.</text>
+<text x="24" y="402" xml:space="preserve" textLength="477.0" lengthAdjust="spacing">      $ : &gt; /Users/alex/code/shop/log/development.log</text>
 </svg>

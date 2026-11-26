@@ -20,7 +20,10 @@ import build as site_build  # noqa: E402
 import host_headroom  # noqa: E402
 import term_svg  # noqa: E402
 from checks import CHECKS  # noqa: E402
-from test_site import EMOJI, HOME  # noqa: E402
+try:
+    from test_site import EMOJI, HOME  # noqa: E402
+except ImportError:  # run as tests.test_readme
+    from tests.test_site import EMOJI, HOME  # noqa: E402
 
 
 def read(path):
@@ -140,6 +143,25 @@ class ShotsTest(unittest.TestCase):
                 self.assertEqual(read(os.path.join(SHOTS, "verdict-%s-%s.svg" % (name, theme))),
                                  term_svg.render_svg(self.raw(name), title="host-headroom",
                                                      theme=theme), (name, theme))
+
+    def test_raw_text_is_the_demo_capture(self):
+        # Until the real capture lands, the sample comes from host-headroom's own
+        # rendering, never typed by hand. Remove this test with the real capture.
+        import demo_capture
+        before, after = demo_capture.capture()
+        self.assertEqual(self.raw("before"), before)
+        self.assertEqual(self.raw("after"), after)
+
+    def test_sample_story_is_consistent(self):
+        before, after = self.raw("before"), self.raw("after")
+        self.assertIn("ROOM IF YOU FREE 3.6 GB", before)
+        self.assertIn("empty the big logs (3.6 GB)", before)
+        self.assertIn("under the 15 GB floor", before)
+        self.assertIn("$ : > /Users/alex/code/shop/log/development.log", before)
+        self.assertIn("ROOM FOR 2", after)
+        self.assertNotIn("Big logs", after)
+        running = lambda t: t[t.index("Running now"):t.index("Problems")]  # noqa: E731
+        self.assertEqual(running(before), running(after))
 
     def test_animated_shots_match_raw_text(self):
         for theme in ("light", "dark"):

@@ -149,14 +149,19 @@ def render_svg(text, *, title, theme, cols=88):
 # what prefers-reduced-motion, and anything that ignores CSS animation, shows.
 MINT = "#7FD3A8"
 PROMPT_ROWS = 1          # the typed "$ command" row above the output
-T_BLINK = 0.5            # cursor blinks before the first keystroke
-T_KEY = (0.05, 0.04)    # seconds per keystroke: first run, second run
+T_BLINK = 0.4            # cursor blinks before the first keystroke
+T_KEY = (0.05, 0.03)    # seconds per keystroke: first run, second run
 T_OUT = 0.3              # keystroke done -> first output line
-GAP = {"show": 0.35, "land": 0.45, "detail": 0.6, "block": 0.45, "item": 0.4}
-T_FIX = 0.6              # last problem -> the fix command lights up
-T_READ = 1.0             # time to read the lit fix before the wipe
+LAND_SCALE = 2.2         # the verdict first shows this big, centered in the window
+LAND_IN = 0.25           # pops in
+LAND_HOLD = 0.8          # held big: the one thing on screen to read
+LAND_MOVE = 0.4          # then settles into its row
+GAP = {"show": 0.35, "land": 0.45, "detail": LAND_IN + LAND_HOLD + LAND_MOVE + 0.05,
+       "block": 0.35, "item": 0.35}
+T_FIX = 0.45             # last problem -> the fix command lights up
+T_READ = 0.7             # time to read the lit fix before the wipe
 T_WIPE = 0.4             # each half of the wipe (in, then out)
-T_LABEL = 1.0            # the covered screen names the fix being run
+T_LABEL = 0.8            # the covered screen names the fix being run
 T_SETTLE = 0.4           # the last beat's own motion
 T_HOLD = 3.0             # final frame held before the loop restarts
 T_FADE = 0.25            # final frame fades out at the very end
@@ -238,7 +243,7 @@ def _timeline(before_rows, after_rows, command):
     tl["swap"] = tl["covered"] + T_LABEL / 2
     tl["uncover"] = tl["covered"] + T_LABEL
     tl["wipe_out"] = tl["uncover"] + T_WIPE
-    tl["type2"] = tl["wipe_out"] + 0.15
+    tl["type2"] = tl["wipe_out"] + 0.1
     tl["typed2"] = tl["type2"] + len(command) * T_KEY[1]
     a = _beats(after_rows, _classify(after_rows))
     tl["after"], tl["settled"] = _schedule(a, tl["typed2"] + T_OUT)
@@ -276,13 +281,18 @@ class _Frames:
 EASE_OUT = "cubic-bezier(.2,.9,.3,1)"
 
 
-def _beat_css(fr, name, kind, t):
+def _beat_css(fr, name, kind, t, big=None):
     hide = "opacity:0"
     if kind == "land":
-        return fr.add(name, [(0, "opacity:0;transform:scale(1.9)"),
-                             (t, "opacity:0;transform:scale(1.9)", EASE_OUT),
-                             (t + 0.26, "opacity:1;transform:scale(.97)"),
-                             (t + 0.4, "opacity:1;transform:none"),
+        dx, dy, s = big
+        at = "transform:translate(%spx,%spx) scale(%s)" % (dx, dy, s)
+        pop = "transform:translate(%spx,%spx) scale(%s)" % (dx, dy, round(s * 1.15, 3))
+        settle = t + LAND_IN + LAND_HOLD
+        return fr.add(name, [(0, "opacity:0;" + pop),
+                             (t, "opacity:0;" + pop, EASE_OUT),
+                             (t + LAND_IN, "opacity:1;" + at),
+                             (settle, "opacity:1;" + at, "cubic-bezier(.5,0,.2,1)"),
+                             (settle + LAND_MOVE, "opacity:1;transform:none"),
                              (fr.total, "opacity:1;transform:none")])
     if kind == "item":
         return fr.add(name, [(0, "opacity:0;transform:translateX(-32px)"),
@@ -323,7 +333,17 @@ def _prompt(fr, out, run, command, t_type, t_typed, t_gone, c):
             "%scur" % run: vis + ";opacity:0"}
 
 
-def _run(fr, out, run, rows, beats, times, c, theme, rule):
+def _big(line, row, stage):
+    """translate and scale that put a verdict line, big, in the middle of the window."""
+    width, top, bottom = stage
+    w = len(line) * CHAR_W
+    s = round(min(LAND_SCALE, (width - 2 * PAD_X) / w), 3)
+    dx = round((width - s * w) / 2 - PAD_X, 1)
+    dy = round((top + bottom) / 2 - (_row_y(row) - 5), 1)
+    return dx, dy, s
+
+
+def _run(fr, out, run, rows, beats, times, c, theme, rule, stage):
     """One run's output rows (shifted below the prompt) with their beat animations."""
     classes = _classify(rows)
     band_a, fix_a, fix_text = ANIM[theme]
@@ -338,9 +358,11 @@ def _run(fr, out, run, rows, beats, times, c, theme, rule):
         if kind == "land":
             k = idx[0]
             line = rows[k][0]
+            landed = t + LAND_IN + LAND_HOLD + LAND_MOVE
             rule[name + "v"] = fr.add("k%sv" % name, [
-                (0, "opacity:0"), (t, "opacity:0"), (t + 0.2, "opacity:%s" % band_a),
-                (t + 1.6, "opacity:0"), (fr.total, "opacity:0")]) + ";opacity:0"
+                (0, "opacity:0"), (landed - 0.1, "opacity:0"),
+                (landed + 0.1, "opacity:%s" % band_a),
+                (landed + 1.3, "opacity:0"), (fr.total, "opacity:0")]) + ";opacity:0"
             out.append('<rect class="%sv" x="%d" y="%d" width="%s" height="%d" rx="5" '
                        'fill="%s"/>' % (name, PAD_X - 8, _row_y(k + PROMPT_ROWS) - 16,
                                         round(len(line) * CHAR_W + 16, 2), LINE_H,
@@ -363,7 +385,9 @@ def _run(fr, out, run, rows, beats, times, c, theme, rule):
                     (0, "fill:%s" % c["fg"]), (t, "fill:%s" % c["fg"]),
                     (t + 0.25, "fill:%s" % MINT), (fr.total, "fill:%s" % MINT)])
             continue
-        css = _beat_css(fr, "k" + name, kind, t)
+        css = _beat_css(fr, "k" + name, kind, t,
+                        _big(rows[idx[0]][0], idx[0] + PROMPT_ROWS, stage)
+                        if kind == "land" else None)
         if kind == "land":
             css = "transform-box:fill-box;transform-origin:0 50%;" + css
         rule[name] = css
@@ -431,12 +455,13 @@ def render_animated_svg(before, after, *, title, theme, cols=88, command=None):
     body.append('<g id="before">')
     rule.update(_prompt(fr, body, "b", command, tl["type1"], tl["typed1"],
                         tl["before"][0] if tl["before"] else tl["typed1"] + T_OUT, c))
-    _run(fr, body, "b", before_rows, b_beats, tl["before"], c, theme, rule)
+    stage = (width, BAR_H, height)
+    _run(fr, body, "b", before_rows, b_beats, tl["before"], c, theme, rule, stage)
     body.append("</g>")
     body.append('<g id="after">')
     rule.update(_prompt(fr, body, "a", command, tl["type2"], tl["typed2"],
                         tl["after"][0] if tl["after"] else tl["typed2"] + T_OUT, c))
-    _run(fr, body, "a", after_rows, a_beats, tl["after"], c, theme, rule)
+    _run(fr, body, "a", after_rows, a_beats, tl["after"], c, theme, rule, stage)
     body.append("</g>")
 
     off = width + 8

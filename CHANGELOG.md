@@ -3,7 +3,7 @@
 ## Unreleased
 
 - An unknown check id in the config's `disabled` list is now an error (it used to be ignored silently, so a typo left the check on).
-- New README, with an animated before-and-after of a real fix, and a docs site (`docs/`) built from `site-src/`.
+- New README, with an animated sample of the verdict before and after a fix, and a docs site (`docs/`) built from `site-src/`.
 
 ## 1.0.4
 
