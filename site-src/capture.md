@@ -25,6 +25,18 @@ python3 site-src/term_svg.py docs/assets/shots/raw/before.txt \
 ```
 
 Repeat for `verdict-after-*` (after.txt) and `worktrees-*` (worktrees.txt, title `wt headroom`).
+
+The animated before-and-after (README top and the site hero) is made from the same two
+files, never by hand:
+
+```
+python3 site-src/term_svg.py docs/assets/shots/raw/before.txt \
+  docs/assets/shots/verdict-animated-light.svg docs/assets/shots/verdict-animated-dark.svg \
+  --title host-headroom --then docs/assets/shots/raw/after.txt
+```
+
+Its final frame is the after run, and the fix it lights up is every `$ ` line in
+before.txt. Then refresh the README results block: `python3 site-src/build.py --readme`.
 The renderer colors the verdict line (the first non-blank line after the header), red
 `✗` lines and amber `!` lines. Output is deterministic, so re-rendering unchanged text
 produces identical files.
@@ -50,10 +62,10 @@ The docs site shipped before the real captures (steps above) were made. These ar
 stand-ins; replace each with the real thing, keeping the file name, then run
 `python3 site-src/build.py` and `python3 -m unittest discover -s tests`.
 
-- `docs/assets/shots/verdict-before-light.svg`, `verdict-before-dark.svg`: copied from the
-  G1 review's `before-*.svg` (demo text, `/Users/alex` paths). Re-render from `raw/before.txt`.
-- `docs/assets/shots/verdict-after-light.svg`, `verdict-after-dark.svg`: copied from the
-  G1 review's `after-*.svg` (demo text). Re-render from `raw/after.txt`.
+- `docs/assets/shots/raw/before.txt`, `raw/after.txt`: demo text extracted from the G1
+  review's `before-*.svg` / `after-*.svg` (`/Users/alex` paths). Replace both with the
+  real captures, then re-render `verdict-before-*`, `verdict-after-*` and
+  `verdict-animated-*` with the commands above (tests check all six match the raw text).
 - `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the
   tool's own message formats with demo paths and pids. Replace each with the matching
   lines from the raw captures (a check that was not red or amber in the capture keeps

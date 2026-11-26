@@ -4,6 +4,7 @@
     python3 site-src/build.py                      # into docs/
     python3 site-src/build.py --results FILE       # use (and copy in) another export
     python3 site-src/build.py --out DIR            # somewhere else (tests)
+    python3 site-src/build.py --readme [PATH]      # only README.md's marked results blocks
 
 Standard library only. The output depends only on the templates, site-src/checks.py,
 host_headroom.py (CHECK_IDS, VERSION) and the results export, so two builds are
@@ -279,6 +280,84 @@ def render_results(data, version):
             "version": e(version)}
 
 
+# ----------------------------------------------------------------- README
+README = os.path.join(ROOT, "README.md")
+SITE_URL = "https://workingben.github.io/host-headroom/"
+BLOCKS = (("<!-- results:start -->", "<!-- results:end -->"),
+          ("<!-- wild-badge:start -->", "<!-- wild-badge:end -->"))
+
+
+def _md(text):
+    return str(text).replace("|", "\\|")
+
+
+def wild_badge(data):
+    t = data.get("totals", {})
+    return ('<img src="https://img.shields.io/badge/in_the_wild-%d%%2F%d_named_%%C2%%B7_%d_false_'
+            'cleans-0071e3" alt="In the wild: %d of %d planted problems named, %d false '
+            'all-clears">' % (t.get("plants_named", 0), t.get("plants_applicable", 0),
+                              t.get("false_cleans", 0), t.get("plants_named", 0),
+                              t.get("plants_applicable", 0), t.get("false_cleans", 0)))
+
+
+def render_readme_results(data):
+    """The README's results block: totals, one row per run, and every miss."""
+    t = data.get("totals", {})
+    out = ["**%d of %d** planted problems named across %d full runs, **%d** false all-clears. "
+           "Export of %s."
+           % (t.get("plants_named", 0), t.get("plants_applicable", 0), t.get("full_runs", 0),
+              t.get("false_cleans", 0), _md(data.get("generated", ""))), ""]
+    out += ["| Machine | Run | Kind | Result | Named | Misses |",
+            "|---|---|---|---|---|---|"]
+    for m in data.get("machines", []):
+        where = "%s (%s)" % (m.get("machine", ""),
+                             ENV_NAMES.get(m.get("environment"), m.get("environment", "")))
+        for i, run in enumerate(m.get("runs", []), 1):
+            plants = run.get("plants", {})
+            graded = [s for s in plants.values() if s != "n/a"]
+            misses = ["%s: %s" % (PLANTS.get(p, (p,))[0], _labels(p).get(s, s).lower())
+                      for p, s in plants.items() if s not in ("named", "n/a")]
+            if run.get("fit") in ("false_room", "false_no_room"):
+                misses.append("memory test: %s" % FIT[run["fit"]].lower())
+            if run.get("false_clean"):
+                misses.append("a false all-clear")
+            out.append("| %s | %d (%s) | %s | %s | %d of %d | %s |" % (
+                _md(where), i, _md(_short_date(run.get("date", ""))),
+                "full" if run.get("full") else "partial", _md(run.get("result", "")),
+                sum(s == "named" for s in graded), len(graded),
+                _md("; ".join(misses)) if misses else "none"))
+    seen = {m.get("environment") for m in data.get("machines", [])}
+    todo = [ENV_NAMES[k] for k in ENV_ORDER if k not in seen]
+    if todo:
+        out += ["", "No runs yet on: %s." % ", ".join(todo)]
+    out += ["", "Every run, plant by plant: [results](%sresults.html)." % SITE_URL]
+    return "\n".join(out)
+
+
+def update_readme(text, data):
+    """Rewrite only the marked blocks; everything else is left byte for byte."""
+    bodies = ("\n%s\n" % render_readme_results(data), wild_badge(data))
+    for (start, end), body in zip(BLOCKS, bodies):
+        if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+            raise ValueError("README needs exactly one %s ... %s block" % (start, end))
+        head, rest = text.split(start)
+        _old, tail = rest.split(end)
+        text = head + start + body + end + tail
+    return text
+
+
+def build_readme(path=README, results=RESULTS):
+    with open(results, encoding="utf-8") as f:
+        data = json.load(f)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    new = update_readme(text, data)
+    if new != text:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new)
+    return path
+
+
 # ------------------------------------------------------------------ pages
 def page(main, *, title, description, current):
     cur = {k: (' aria-current="page"' if k == current else "")
@@ -334,7 +413,12 @@ def main(argv=None):
     ap.add_argument("--out", default=DOCS, help="output folder (default: docs/)")
     ap.add_argument("--results", default=RESULTS,
                     help="results export JSON (default: docs/data/wild-results.json)")
+    ap.add_argument("--readme", nargs="?", const=README, metavar="PATH",
+                    help="only rewrite the marked results blocks in README.md (or PATH)")
     args = ap.parse_args(argv)
+    if args.readme:
+        print(build_readme(os.path.abspath(args.readme), os.path.abspath(args.results)))
+        return 0
     for name in build(os.path.abspath(args.out), os.path.abspath(args.results)):
         print(os.path.join(args.out, name))
     return 0

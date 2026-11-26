@@ -1,0 +1,10 @@
+host-headroom 1.0 · Mac, 8 GB · Nov 25, 9:31 PM
+
+ROOM FOR 2
+  2 idle sessions, or 1 that runs its tests
+
+Running now         memory   where                  age     state
+  claude            0.6 GB   shop                   26 h    active
+  claude            0.7 GB   shop                   4 days  idle
+
+Nothing to fix.

@@ -1,54 +1,37 @@
-# host-headroom
+<p align="center">
+  <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="assets/banner-mobile-dark.svg">
+    <source media="(max-width: 700px)" srcset="assets/banner-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <img src="assets/banner-light.svg" alt="host-headroom: room for another AI coding agent? Ask first." width="100%">
+  </picture>
+</p>
 
-Is there room for another AI coding agent on this machine? One read-only Python
-file (standard library only) that answers in one line, then shows what the running
-agents cost and what is left behind.
+<p align="center">
+  <img src="https://img.shields.io/badge/Claude_Code-plugin-0071e3" alt="Claude Code plugin">
+  <img src="https://img.shields.io/badge/Python-3.9%2B-6e6e73" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/dependencies-none-6e6e73" alt="No dependencies">
+  <img src="https://img.shields.io/badge/macOS_%C2%B7_Linux_%C2%B7_containers-6e6e73" alt="macOS, Linux, containers">
+  <img src="https://img.shields.io/badge/license-MIT-6e6e73" alt="MIT license">
+  <a href="https://github.com/workingBen/host-headroom/actions/workflows/ci.yml"><img src="https://github.com/workingBen/host-headroom/actions/workflows/ci.yml/badge.svg?event=workflow_dispatch" alt="Tests, run on request"></a>
+  <!-- wild-badge:start --><img src="https://img.shields.io/badge/in_the_wild-46%2F50_named_%C2%B7_0_false_cleans-0071e3" alt="In the wild: 46 of 50 planted problems named, 0 false all-clears"><!-- wild-badge:end -->
+</p>
 
-```
-host-headroom 1.0 · Mac, 8 GB · Nov 24, 8:31 PM
+<h3 align="center">One read-only command that tells you whether another AI coding agent fits on this machine, names exactly why, and prints the fix.</h3>
 
-ROOM IF YOU FREE 1.4 GB
-  1 more agent fits after: delete the leftover Chrome copies (1.4 GB)
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/verdict-animated-dark.svg"><img src="docs/assets/shots/verdict-animated-light.svg" width="100%" alt="host-headroom says ROOM IF YOU FREE 1.4 GB, lists the problems and lights up the fix command; after running that fix it says ROOM FOR 2."></picture></p>
+<p align="center"><sub><b>Before:</b> room only if you free 1.4 GB, with the command that frees it. <b>After the fix:</b> room for 2. Sample output on a demo Mac.</sub></p>
 
-Running now         memory   where                  age     state
-  claude            1.1 GB   wt-feature-x           3 h     active
-    └ bin/ci        2.3 GB                          21 min
-  claude            0.6 GB   myapp                  5 h     idle
-
-Problems
-  ✗ Chrome leftover copies   1.4 GB
-      Chrome left 1 copy of itself
-      Quit Chrome, then delete the copies. To stop new ones, start Chrome with --disable-features=MacAppCodeSignClone.
-      $ rm -rf "/private/var/folders/xy/abc123/X/com.google.Chrome.code_sign_clone"
-  ! Old worktrees            2 stale · wt-old-1, wt-old-2
-      safe to remove: wt-old-1 (merged, clean, idle 7+ days), wt-old-2 (merged, clean, idle 7+ days)
-      Remove worktrees whose branch is merged and that have no changes.
-      $ git -C /Users/alex/code/myapp worktree remove /Users/alex/code/wt-old-1
-      $ git -C /Users/alex/code/myapp worktree remove /Users/alex/code/wt-old-2
-```
-
-The verdict is one of: room for another (with roughly how many), room if you free
-something (the fixes, biggest first), or no room and why. It works on macOS, Linux,
-and inside Linux containers (where it reads the container's own limits).
-
-## The promise
-
-- **Read-only.** It never kills a process and never deletes a file. Fixes are
-  printed as commands for you to run. The only things it writes are a small cache in
-  `~/.cache/host-headroom/` and the `--html` file you ask for.
-- **No guessing.** If a check cannot run, it says "couldn't check" and the verdict
-  names it. It never reports all clear while something is unknown.
-
-## Install
+## Quick start
 
 ```
 pipx install git+https://github.com/workingBen/host-headroom
+host-headroom
 ```
 
-That works once the repository is public. Until then, clone it and run
-`pipx install .` from the clone.
+Until the repository is public, clone it and run `pipx install .` from the clone.
 
-Or install the single file by hand (no dependencies, Python 3.9 or newer):
+No pipx? It is one file with no dependencies (Python 3.9 or newer):
 
 ```
 mkdir -p ~/.local/bin
@@ -56,15 +39,71 @@ cp host_headroom.py ~/.local/bin/host-headroom
 chmod +x ~/.local/bin/host-headroom
 ```
 
-Make sure `~/.local/bin` is on your PATH.
+The first line of the answer is the verdict: **ROOM FOR N**, **ROOM IF YOU FREE X GB**,
+or **NO ROOM**. Below it are the agents running now and the problems, each with the
+command that fixes it, biggest first.
 
 ```
-host-headroom              # the verdict and problems, as text
-host-headroom --json       # everything, for scripts
-host-headroom --html OUT   # a dashboard page
-host-headroom --brief      # Claude Code SessionStart JSON; silent unless red
+host-headroom                # the verdict and problems, as text
+host-headroom --json         # everything, for scripts
+host-headroom --html OUT     # a dashboard page
+host-headroom --brief        # Claude Code SessionStart JSON; silent unless red
 host-headroom worktree PATH  # exit 1 if a process is running in that worktree
 host-headroom guard chrome   # Claude Code PreToolUse hook (see below)
+```
+
+**Read-only.** It never kills a process and never deletes a file; fixes are printed
+for you to run. The only things it writes are a small cache in
+`~/.cache/host-headroom/` and the `--html` file you ask for. **No guessing.** If a
+check cannot run it says "couldn't check", and it never reports all clear while
+something is unknown.
+
+## What it checks
+
+| Check | What it looks at | Runs on |
+|---|---|---|
+| [Memory](https://workingben.github.io/host-headroom/checks.html#memory) | Memory really available, swap, and on a Mac the pressure level and compressor | macOS, Linux, containers |
+| [Stuck test runs](https://workingben.github.io/host-headroom/checks.html#stuck_tests) | Test runs going for more than two hours | macOS, Linux, containers |
+| [Test suites at once](https://workingben.github.io/host-headroom/checks.html#suites_at_once) | More than one full suite at a time on 16 GB or less | macOS, Linux, containers |
+| [Dev servers left running](https://workingben.github.io/host-headroom/checks.html#servers) | Servers on ports 3000 to 9999 up for more than 12 hours | macOS, Linux, containers |
+| [Orphaned processes](https://workingben.github.io/host-headroom/checks.html#orphans) | Test runs and servers whose agent has exited | macOS, Linux, containers |
+| [Disk space](https://workingben.github.io/host-headroom/checks.html#disk) | Free space against a floor | macOS, Linux, containers |
+| [Old worktrees](https://workingben.github.io/host-headroom/checks.html#worktrees) | Merged, clean worktrees nobody has edited for seven days | macOS, Linux, containers |
+| [Big logs](https://workingben.github.io/host-headroom/checks.html#logs) | Project log files over 100 MB | macOS, Linux, containers |
+| [Test databases](https://workingben.github.io/host-headroom/checks.html#test_dbs) | Postgres test databases, and ones whose worktree is gone | macOS, Linux, containers |
+| [Chrome leftover copies](https://workingben.github.io/host-headroom/checks.html#chrome_copies) | Whole-app copies Chrome leaves behind when it is killed | macOS only |
+| [Render leftovers](https://workingben.github.io/host-headroom/checks.html#leftovers) | Remotion render folders left in the temporary folder | macOS, Linux, containers |
+| [Agent files](https://workingben.github.io/host-headroom/checks.html#agent_files) | The size of `~/.claude`, `~/.codex` and agent scratch folders | macOS, Linux, containers |
+
+Every check, its fix and a sample: [checks](https://workingben.github.io/host-headroom/checks.html).
+
+## How it decides "room for N"
+
+Memory and disk are worked out the same way: what is left above a safety floor,
+divided by what one more session costs. The smaller answer wins. Hard stops override it:
+there is no plain "room" while a test run is stuck, several full suites run at once on
+16 GB or less, swap is over 90% full, or (on a Mac) memory pressure is high. The full picture:
+[how it decides](https://workingben.github.io/host-headroom/#how).
+
+## Claude Code plugin
+
+```
+/plugin marketplace add workingBen/host-headroom
+/plugin install host-headroom@host-headroom
+```
+
+It adds a "check the machine" skill and a session-start hook that runs
+`host-headroom --brief`: silent unless something is red, and then one warning line
+when the session opens. The plugin calls the `host-headroom` command, so install that
+too.
+
+## Worktrunk add-on
+
+Copy `wt-headroom` onto your PATH (for example `~/.local/bin`), then Worktrunk finds
+it as `wt headroom`. To refuse removing a busy worktree:
+
+```
+wt headroom install-hook     # prints the pre-remove hook to paste into your config
 ```
 
 ## Chrome guard
@@ -83,25 +122,6 @@ Code settings:
 {"matcher": "Bash", "hooks": [{"type": "command", "command": "host-headroom guard chrome"}]}
 ```
 
-## Worktrunk add-on
-
-Copy `wt-headroom` onto your PATH (for example `~/.local/bin`), then Worktrunk finds
-it as `wt headroom`. To refuse removing a busy worktree:
-
-```
-wt headroom install-hook     # prints the pre-remove hook to paste into your config
-```
-
-## Claude Code plugin
-
-```
-/plugin marketplace add workingBen/host-headroom
-/plugin install host-headroom@host-headroom
-```
-
-It adds a "check the machine" skill and a session-start warning that stays silent
-unless something is red.
-
 ## Config
 
 Optional. `~/.config/host-headroom/config.toml` (or `$HOST_HEADROOM_CONFIG`). Every
@@ -114,9 +134,8 @@ roots at all, worktrees and logs report "couldn't check" rather than all clear.
 
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
 `servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
-`leftovers`, `agent_files`, and `watch:<label>` for a watched folder.
-
-For example, to set the roots, turn off one check and watch a folder:
+`leftovers`, `agent_files`, and `watch:<label>` for a watched folder. An unknown id
+is an error, so a typo cannot silently leave a check on.
 
 ```toml
 roots = ["~/code"]
@@ -131,12 +150,51 @@ fix = "Clear it when no build is running"
 cmd = "rm -rf ~/.cache/myapp/*"
 ```
 
-## Recipes
+A worktree's "last edit" ignores logs, `tmp`, `node_modules` and build folders, so
+they do not make an idle worktree look busy.
 
-- A worktree's "last edit" ignores logs, `tmp`, `node_modules` and build folders, so
-  they do not make an idle worktree look busy.
-- A test-run lock (one full suite at a time) and a two-hour timer for test runs belong
-  in your project's own test setup, not in this tool.
+## Results from the wild
+
+Real problems planted on real machines, then graded: did host-headroom name each
+one, and did it ever say all clear when it should not have? Misses are listed.
+
+<!-- results:start -->
+**46 of 50** planted problems named across 5 full runs, **0** false all-clears. Export of 2026-11-25.
+
+| Machine | Run | Kind | Result | Named | Misses |
+|---|---|---|---|---|---|
+| mac8 (macOS) | 1 (Nov 25) | full | FAIL | 8 of 10 | Remotion render bundle: flagged, not named; Leftover test database: known gap |
+| mac8 (macOS) | 2 (Nov 25) | full | FAIL | 9 of 10 | Leftover test database: missed |
+| mac8 (macOS) | 3 (Nov 25) | partial | PASS | 1 of 1 | none |
+| mac8 (macOS) | 4 (Nov 25) | full | FAIL | 9 of 10 | Leftover test database: missed; memory test: false room |
+| mac8 (macOS) | 5 (Nov 25) | full | PASS | 10 of 10 | none |
+| mac8 (macOS) | 6 (Nov 25) | full | PASS | 10 of 10 | none |
+
+No runs yet on: Linux host, Container.
+
+Every run, plant by plant: [results](https://workingben.github.io/host-headroom/results.html).
+<!-- results:end -->
+
+## FAQ
+
+**Does it delete anything?** No. It never kills or deletes. Every fix is a printed
+command; you decide which to run.
+
+**Does it work in Docker or Daytona?** Yes. Inside a Linux container it reads the
+container's own memory and disk limits, not the host's, and uses the container
+disk floor.
+
+**Why Python?** Python 3 is already on almost every Mac and Linux machine, and one
+standard-library file means nothing to install or keep up to date.
+
+**Why not just Activity Monitor or htop?** They show what is using memory right now.
+They do not know what one more agent costs, which test runs are stuck, which
+worktrees are stale, or which command frees the space.
+
+**Windows?** Not supported. It runs on macOS, Linux and Linux containers.
+
+**What does it send anywhere?** Nothing. No telemetry and no network calls of its
+own; the test-database check only asks your local Postgres, through `psql`.
 
 ## Related tools
 

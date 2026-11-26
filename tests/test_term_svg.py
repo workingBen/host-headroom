@@ -115,5 +115,119 @@ class TermSvgTest(unittest.TestCase):
             self.assertTrue(re.search(r">T<", light))
 
 
+AFTER = (
+    "host-headroom 1.0 · Mac, 8 GB · Nov 25, 9:31 PM\n"
+    "\n"
+    "ROOM FOR 2\n"
+    "  2 idle sessions, or 1 that runs its tests\n"
+    "\n"
+    "Nothing to fix.\n"
+)
+BEFORE = SAMPLE + "      $ rm -rf /Users/alex/code/shop/node_modules/.cache\n"
+
+
+def group(svg, gid):
+    for g in ET.fromstring(svg).iter(NS + "g"):
+        if g.get("id") == gid:
+            return g
+    raise AssertionError("no <g id=%r>" % gid)
+
+
+def body_lines(g):
+    """Output lines in a run group, without the typed prompt."""
+    return [content(t) for t in g.iter(NS + "text") if "prompt" not in (t.get("class") or "")]
+
+
+class AnimatedSvgTest(unittest.TestCase):
+    def render(self, theme="light", before=BEFORE, after=AFTER):
+        return term_svg.render_animated_svg(before, after, title="host-headroom", theme=theme)
+
+    def test_well_formed_both_themes(self):
+        for theme in ("light", "dark"):
+            ET.fromstring(self.render(theme))
+
+    def test_both_runs_are_scannable_text(self):
+        svg = self.render()
+        body = [content(t) for t in texts(svg)]
+        for line in (BEFORE + AFTER).splitlines():
+            if line.strip():
+                self.assertIn(line.rstrip(), body)
+
+    def test_final_frame_is_the_static_after_run(self):
+        svg = self.render()
+        static = [content(t) for t in texts(term_svg.render_svg(AFTER, title="host-headroom",
+                                                                 theme="light"))
+                  if t.get("class") != "title"]
+        self.assertEqual(body_lines(group(svg, "after")), static)
+        # Without animation (reduced motion, or a viewer that ignores CSS animation)
+        # the before run is hidden and the after run shows.
+        self.assertIn("#before{opacity:0}", svg)
+        self.assertNotIn("#after{opacity:0}", svg)
+
+    def test_static_lines_keep_their_colors(self):
+        svg = self.render()
+        verdicts = [t for t in group(svg, "after").iter(NS + "text") if content(t) == "ROOM FOR 2"]
+        self.assertEqual(len(verdicts), 1)
+        self.assertIn("green", verdicts[0].get("class"))
+        before = {content(t).strip()[:1]: t.get("class") for t in group(svg, "before").iter(NS + "text")}
+        self.assertIn("red", before["✗"])
+
+    def test_reduced_motion_shows_the_final_frame(self):
+        svg = self.render()
+        m = re.search(r"@media \(prefers-reduced-motion: ?reduce\)\{([^}]*\})", svg)
+        self.assertIsNotNone(m)
+        self.assertIn("animation:none", m.group(1))
+
+    def test_loop_length_and_hold(self):
+        svg = self.render()
+        durations = {float(d) for d in re.findall(r"animation:[a-z0-9]+ ([\d.]+)s", svg)}
+        self.assertEqual(len(durations), 1, durations)
+        total = durations.pop()
+        self.assertTrue(10 <= total <= 16, total)
+        self.assertGreaterEqual(term_svg.last_hold(BEFORE, AFTER), 2.8)
+
+    def test_fix_command_is_highlighted_in_mint(self):
+        svg = self.render()
+        bands = [r for r in group(svg, "before").iter(NS + "rect") if "fix" in (r.get("class") or "")]
+        commands = [l for l in BEFORE.splitlines() if l.lstrip().startswith("$ ")]
+        self.assertEqual(len(bands), len(commands))
+        self.assertGreaterEqual(len(bands), 1)
+        self.assertIn("#7FD3A8", svg)
+
+    def test_self_contained(self):
+        for theme in ("light", "dark"):
+            svg = self.render(theme)
+            self.assertNotIn("<script", svg)
+            self.assertNotIn("href", svg)
+            self.assertNotIn("http", svg.replace("http://www.w3.org/2000/svg", ""))
+            self.assertNotIn("@import", svg)
+            self.assertLessEqual(len(svg.encode("utf-8")), 300 * 1024)
+
+    def test_every_class_has_a_rule(self):
+        svg = self.render("dark")
+        css = re.search(r"<style>(.*?)</style>", svg, re.S).group(1)
+        defined = set(re.findall(r"\.([a-z][a-z0-9]*)\{", css))
+        used = {c for el in ET.fromstring(svg).iter() for c in (el.get("class") or "").split()}
+        self.assertEqual(used - defined - {"fix", "prompt"}, set())
+
+    def test_deterministic(self):
+        self.assertEqual(self.render(), self.render())
+        self.assertNotEqual(self.render("light"), self.render("dark"))
+
+    def test_cli_animate_writes_both_themes(self):
+        with tempfile.TemporaryDirectory() as d:
+            b, a = os.path.join(d, "before.txt"), os.path.join(d, "after.txt")
+            for p, t in ((b, BEFORE), (a, AFTER)):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(t)
+            lo, da = os.path.join(d, "o-light.svg"), os.path.join(d, "o-dark.svg")
+            subprocess.run([sys.executable, SCRIPT, b, lo, da, "--title", "T", "--then", a],
+                           check=True)
+            with open(lo, encoding="utf-8") as f:
+                self.assertEqual(f.read(), term_svg.render_animated_svg(
+                    BEFORE, AFTER, title="T", theme="light"))
+            ET.parse(da)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- An unknown check id in the config's `disabled` list is now an error (it used to be ignored silently, so a typo left the check on).
+- New README, with an animated before-and-after of a real fix, and a docs site (`docs/`) built from `site-src/`.
+
 ## 1.0.4
 
 - On a Mac, available memory no longer counts inactive memory that isn't backed by files. That memory can only be compressed or swapped out, so counting it made host-headroom say "room" on a busy 8 GB Mac where one more agent pushed memory pressure to warning. Expect smaller (more honest) "room" numbers on Macs that have been running for a while.

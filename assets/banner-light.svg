@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 140" width="720" height="140" role="img" aria-labelledby="t d">
+<title id="t">host-headroom. Room for another AI coding agent? Ask first.</title>
+<desc id="d">host-headroom: one read-only command that says whether another AI coding agent fits on this machine.</desc>
+<rect width="720" height="140" rx="16" fill="#fbfbfd"/>
+<rect x="0.5" y="0.5" width="719" height="139" rx="16" fill="none" stroke="#d2d2d7"/>
+<g transform="translate(40 34) scale(1.125)"><path d="M6 7 H58" stroke="#1d1d1f" stroke-width="4" stroke-linecap="round"/><path d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="#0071e3" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" fill="none" stroke="#1d1d1f" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" height="10" rx="4" fill="none" stroke="#1d1d1f" stroke-width="3.5"/></g><text x="134" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="42" font-weight="700" letter-spacing="-0.8" fill="#1d1d1f">host-headroom</text>
+<text x="135" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" fill="#6e6e73">Room for another AI coding agent? Ask first.</text>
+</svg>
