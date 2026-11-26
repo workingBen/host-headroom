@@ -1,0 +1,23 @@
+host-headroom 1.0.4 · Mac, 8 GB · Nov 25, 9:26 PM
+
+ROOM FOR 1
+  1 idle session, or 0 that runs its tests
+
+Running now         memory   where                  age     state
+  claude            1.2 GB   shop                   26 h    active
+    └ bin/rails s   0.6 GB                          2 days
+  claude            0.7 GB   shop                   4 days  idle
+
+Problems
+  ! Memory                   2.7 GB free of 8 GB · swap 0.0/2.0 GB
+      33% of memory is available; room is getting tight
+  ! Dev servers left running 1 listening
+      a server has been up over 12h, likely forgotten
+      Stop `bin/rails s` (pid 5150) on port 3000, up 50h, holding 0.6 GB
+      $ kill 5150
+  ! Disk space               16.2 GB free
+      free space is within twice the 15 GB floor
+  ! Big logs                 1 over 100 MB
+      /Users/alex/code/shop/log/test.log (14.60 GB)
+      Empty the log files you don't need; they grow without limit.
+      $ : > /Users/alex/code/shop/log/test.log

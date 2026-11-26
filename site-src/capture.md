@@ -26,7 +26,7 @@ python3 site-src/term_svg.py docs/assets/shots/raw/before.txt \
 
 Repeat for `verdict-after-*` (after.txt) and `worktrees-*` (worktrees.txt, title `wt headroom`).
 
-The animated terminal-only before-and-after SVG (kept as a lightweight alternative to the
+The animated terminal-only before-and-after SVG (first and last capture only) (kept as a lightweight alternative to the
 hero GIF; nothing links it now) is made from the same two files, never by hand:
 
 ```
@@ -52,7 +52,10 @@ Both panes come from the raw captures, never by hand: the terminal is
 ```
 host-headroom > docs/assets/shots/raw/before.txt
 host-headroom --html docs/assets/shots/raw/before.html
-# run exactly the one fix command it printed
+# run ONE of the fix commands it printed, then capture the next step:
+host-headroom > docs/assets/shots/raw/step1.txt
+host-headroom --html docs/assets/shots/raw/step1.html
+# ...one more printed fix per step (step2, step3, ...); the last capture is `after`:
 host-headroom > docs/assets/shots/raw/after.txt
 host-headroom --html docs/assets/shots/raw/after.html
 
@@ -62,12 +65,15 @@ PLAYWRIGHT=/path/to/node_modules/playwright \
 
 `record_hero.py` builds the 1600x900 stage (`site-src/hero_stage.py`; open its output
 with `?t=4.6` to freeze a moment), steps it frame by frame in Chromium, and encodes with
-ffmpeg. It refuses a GIF over 5 MB or a poster over 300 KB. `--master` also writes a
+ffmpeg. It refuses a GIF over 9 MB or a poster over 300 KB. `--master` also writes a
 1920x1080 `hero-1080.mp4` for the video edit; keep that out of the repo. The stage
-expects one or two `$ ` fix lines in before.txt (the commands it pastes and runs) and a
-dashboard with a Copy button for the first; the recorder fails if either is missing.
-Between before and after, the dashboard's numbers and bars move from the before page's
-values to the after page's, changing color where host-headroom's own thresholds fall.
+plays the captures in order: before, step1, step2, ..., after. Between two captures
+exactly one printed `$ ` line must disappear (the fix that step pastes and runs), and
+the earlier page must have a Copy button for it; the stage and the recorder fail
+otherwise. In each step the dashboard's numbers and bars move from one page's values
+to the next, changing color where host-headroom's own thresholds fall, and a heading
+shows what the fix saved (the difference between the two pages' memory and disk tiles).
+The loop is 5.6 s of intro, 5.8 s per step and 5 s of end card.
 
 ## Screenshots (PNG)
 
@@ -90,17 +96,18 @@ The docs site shipped before the real captures (steps above) were made. These ar
 stand-ins; replace each with the real thing, keeping the file name, then run
 `python3 site-src/build.py` and `python3 -m unittest discover -s tests`.
 
-- `docs/assets/shots/raw/before.txt`, `raw/after.txt`, `raw/before.html`, `raw/after.html`:
-  a SAMPLE made by `python3 site-src/demo_capture.py docs/assets/shots/raw`, which runs
-  host-headroom's own `readings()`, `render_text()` and `render_html()` on canned readings
-  (8 GB Mac with a 256 GB disk; a `bin/rails test` stuck for 3 days holds 1.2 GB, so
-  memory free is 2.1 GB; the printed fix is `kill 4242`, after which it is 3.3 GB and
-  there is room for 3). `tests/test_demo_capture.py` checks that the after numbers are
-  the before numbers plus exactly what the fix frees. Replace all four with the real
-  captures (and drop `test_raw_text_is_the_demo_capture`, `test_raw_html_is_the_demo_capture`
-  and `tests/test_demo_capture.py`), then
-  re-render `verdict-before-*`, `verdict-after-*` and `verdict-animated-*` with the
-  commands above (tests check all six match the raw text) and re-record the hero.
+- `docs/assets/shots/raw/{before,step1,step2,after}.{txt,html}`: a SAMPLE made by
+  `python3 site-src/demo_capture.py docs/assets/shots/raw`, which runs host-headroom's own
+  `readings()`, `render_text()` and `render_html()` on canned readings: an 8 GB Mac with
+  a 256 GB disk, a `bin/rails test` stuck for 3 days (1.2 GB), a 14.6 GB `log/test.log`
+  and a `bin/rails s` up for 2 days (0.6 GB). Each step runs one printed fix in turn
+  (`kill 4242`, `: > .../test.log`, `kill 5150`), and the verdict climbs ROOM IF YOU FREE
+  1.2 GB, ROOM FOR 1, 2, 3. `tests/test_demo_capture.py` checks that each step's numbers
+  are the step before plus exactly what its fix frees. Replace them with the real
+  captures (and drop `test_raw_text_is_the_demo_capture`, `test_raw_captures_are_the_demo_capture`,
+  `test_the_demo_steps` and `tests/test_demo_capture.py`), then re-render `verdict-before-*`,
+  `verdict-after-*` and `verdict-animated-*` with the commands above (tests check all
+  six match the raw text) and re-record the hero.
 - `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the
   tool's own message formats with demo paths and pids. Replace each with the matching
   lines from the raw captures (a check that was not red or amber in the capture keeps

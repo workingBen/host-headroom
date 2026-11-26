@@ -7,15 +7,15 @@ Builds the stage (hero_stage.py) from the raw captures, steps it frame by frame 
 Chromium (record_hero.cjs; needs node and Playwright, PLAYWRIGHT=/path/to/playwright
 if it is not installed where node finds it) and encodes with ffmpeg:
 
-  hero.gif         960 px wide, 15 fps, one palette for the loop, loops forever
+  hero.gif         up to 960 px wide and 12 fps (see GIF_LADDER: the first that fits
+                   under 9 MB), one palette for the loop, loops forever
   hero.mp4         1600x900 H.264, yuv420p, tv range, faststart (the site hero)
   hero-poster.png  the "same answer, two views" frame, the video's poster
   --master DIR     also writes DIR/hero-1080.mp4 (1920x1080) for the video edit;
                    it is large and stays out of the repo
   --dark           also writes hero-dark.gif from the dark stage
 
-Re-run it whenever raw/before.txt, raw/after.txt, raw/before.html or raw/after.html
-change (see capture.md).
+Re-run it whenever any raw/*.txt or raw/*.html capture changes (see capture.md).
 """
 import argparse
 import os
@@ -31,10 +31,8 @@ sys.path.insert(0, HERE)
 import hero_stage  # noqa: E402
 
 FPS = 30
-GIF_FPS = 15
-GIF_WIDTH = 960
 POSTER_AT = 5.0      # seconds: both verdicts ringed, "Same answer, two views."
-MAX_GIF = 5 * 1024 * 1024
+MAX_GIF = 9 * 1024 * 1024   # our own target; README images in the repo are not proxied
 MAX_PNG = 300 * 1024
 
 
@@ -62,14 +60,24 @@ def mp4(frames_dir, out, size):
            "-movflags", "+faststart", out)
 
 
+# Tried in order until the GIF fits under MAX_GIF: (frames per second, width px).
+# Sharpness first (width), then smoothness (fps).
+GIF_LADDER = ((12, 960), (10, 960), (10, 880))
+
+
 def gif(frames_dir, out):
-    graph = ("fps=%d,scale=%d:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:"
-             "stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle"
-             % (GIF_FPS, GIF_WIDTH))
-    ffmpeg("-framerate", str(FPS), "-i", os.path.join(frames_dir, "f%04d.png"),
-           "-filter_complex", graph, "-loop", "0", out)
-    if os.path.getsize(out) > MAX_GIF:
-        raise SystemExit("%s is %d bytes, over the 5 MB limit" % (out, os.path.getsize(out)))
+    """Encode the GIF at the first rung of GIF_LADDER that fits; returns (fps, width)."""
+    for fps, width in GIF_LADDER:
+        graph = ("fps=%d,scale=%d:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:"
+                 "stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle"
+                 % (fps, width))
+        ffmpeg("-framerate", str(FPS), "-i", os.path.join(frames_dir, "f%04d.png"),
+               "-filter_complex", graph, "-loop", "0", out)
+        if os.path.getsize(out) <= MAX_GIF:
+            print("%s: %d fps, %d px wide" % (os.path.basename(out), fps, width))
+            return fps, width
+    raise SystemExit("%s is %d bytes even at the last rung, over the 9 MB limit"
+                     % (out, os.path.getsize(out)))
 
 
 def poster(stage_html, work, out):

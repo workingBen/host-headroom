@@ -51,7 +51,7 @@ class ReadmeTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(path), ref)
             size = os.path.getsize(path)
             if ref.endswith(".gif"):
-                self.assertLessEqual(size, 5 * 1024 * 1024, ref)
+                self.assertLessEqual(size, 9 * 1024 * 1024, ref)
             if ref.endswith(".png"):
                 self.assertLessEqual(size, 300 * 1024, ref)
             if ref.endswith(".svg"):
@@ -156,14 +156,16 @@ class ShotsTest(unittest.TestCase):
         # The arithmetic lives in test_demo_capture; this pins the words.
         before, after = self.raw("before"), self.raw("after")
         self.assertIn("ROOM IF YOU FREE 1.2 GB", before)
-        self.assertIn("3 more agents fit after: stop the stuck test run (1.2 GB)", before)
-        self.assertIn("$ kill 4242", before)
-        self.assertIn("2.1 GB free of 8 GB", before)
+        self.assertIn("1 more agent fits after: stop the stuck test run (1.2 GB)", before)
+        for cmd in ("$ kill 4242", "$ : > /Users/alex/code/shop/log/test.log", "$ kill 5150"):
+            self.assertIn(cmd, before)
+        self.assertIn("1.5 GB free of 8 GB", before)
+        self.assertIn("ROOM FOR 1", self.raw("step1"))
+        self.assertIn("ROOM FOR 2", self.raw("step2"))
         self.assertIn("ROOM FOR 3", after)
         self.assertIn("Nothing to fix.", after)
-        self.assertNotIn("bin/rails test", after)
-        running = lambda t: [ln.split()[0] for ln in  # noqa: E731
-                             t[t.index("Running now"):].splitlines()[1:3]]
+        running = lambda t: [ln.split()[0] for ln in t[t.index("Running now"):].splitlines()[1:]  # noqa: E731
+                             if ln.startswith("  claude")]
         self.assertEqual(running(before), running(after))
 
     def test_animated_shots_match_raw_text(self):
