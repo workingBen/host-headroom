@@ -568,6 +568,11 @@ _TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
              "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
              "server_patterns", "agents", "thresholds", "watch"}
 _WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
+# Every check id `disabled` accepts (plus "watch:<label>" for a watched folder),
+# in report order.
+CHECK_IDS: tuple[str, ...] = (
+    "memory", "stuck_tests", "suites_at_once", "servers", "orphans", "disk",
+    "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "agent_files")
 
 
 class ConfigError(Exception):
@@ -764,6 +769,15 @@ def _str_list(value, key):
     return list(value)
 
 
+def _disabled(value):
+    ids = _str_list(value, "disabled")
+    for cid in ids:
+        _expect(cid in CHECK_IDS or (cid.startswith("watch:") and len(cid) > 6),
+                "disabled", "check ids (%s, or watch:<label>), not %r"
+                % (", ".join(CHECK_IDS), cid))
+    return set(ids)
+
+
 def _regexes(value, key):
     out = _str_list(value, key)
     for rx in out:
@@ -838,7 +852,7 @@ def _build(data):
         test_patterns=patterns["test_patterns"],
         server_patterns=patterns["server_patterns"],
         port_range=(port[0], port[1]), thresholds=thresholds,
-        disabled=set(_str_list(data.get("disabled", []), "disabled")),
+        disabled=_disabled(data.get("disabled", [])),
         watches=[_watch(w, n + 1) for n, w in enumerate(raw_watch)],
         idle_default=parse_size(data.get("idle_default", "0.8GB"), "idle_default"),
         tests_default=parse_size(data.get("tests_default", "3GB"), "tests_default"),

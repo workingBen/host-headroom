@@ -1,0 +1,17 @@
+<header class="page-head"><div class="wrap narrow">
+<p class="eyebrow">Reference</p>
+<h1>Every check</h1>
+<p class="lede">Twelve checks, in the order the report lists them. Each one says what it looks at, why it matters, and the fix it prints. Nothing runs the fix for you.</p>
+<ul class="toc">
+$toc
+</ul>
+</div></header>
+
+$sections
+
+<section class="check" id="turning-off"><div class="wrap narrow">
+<h2>Turning a check off</h2>
+<p>Put its id in <code>disabled</code> in <code>~/.config/host-headroom/config.toml</code>. A watched folder is turned off as <code>watch:&lt;label&gt;</code>. An id it does not know is an error, so a typo never switches a check off quietly.</p>
+<pre><code>disabled = ["test_dbs", "watch:Build cache"]</code></pre>
+<p>Watched folders are your own extra disk checks: a label, the paths, the sizes that make them amber and red, and an optional fix and command. See the config section of the README.</p>
+</div></section>

@@ -43,3 +43,23 @@ produces identical files.
 2. Open every PNG and SVG by eye: no names, hostnames or client data.
 3. `scripts/privacy_scan.sh` must report 0 hits.
 4. Commit `site-src/ docs/assets/shots/` (including `raw/*.txt`).
+
+## Stand-ins to replace
+
+The docs site shipped before the real captures (steps above) were made. These are
+stand-ins; replace each with the real thing, keeping the file name, then run
+`python3 site-src/build.py` and `python3 -m unittest discover -s tests`.
+
+- `docs/assets/shots/verdict-before-light.svg`, `verdict-before-dark.svg`: copied from the
+  G1 review's `before-*.svg` (demo text, `/Users/alex` paths). Re-render from `raw/before.txt`.
+- `docs/assets/shots/verdict-after-light.svg`, `verdict-after-dark.svg`: copied from the
+  G1 review's `after-*.svg` (demo text). Re-render from `raw/after.txt`.
+- `site-src/checks.py` `EXAMPLES`: one sample Problems entry per check, written from the
+  tool's own message formats with demo paths and pids. Replace each with the matching
+  lines from the raw captures (a check that was not red or amber in the capture keeps
+  its sample, and the page labels it "Sample output").
+- The hero caption on `docs/index.html` ("Sample output on a demo Mac. A real capture
+  replaces it before launch.") lives in `site-src/templates/index.html`; change it when
+  the real capture (or the animated SVG) goes in.
+- Not made yet, so the site has no slot for them: `dashboard-1440.png`,
+  `dashboard-390.png`, `brief-warning.png`.

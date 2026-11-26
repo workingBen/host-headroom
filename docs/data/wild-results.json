@@ -1,0 +1,130 @@
+{
+  "generated": "2026-11-25",
+  "host_headroom_version": "1.0.4",
+  "machines": [
+    {
+      "machine": "mac8",
+      "environment": "macos",
+      "status": "DONE",
+      "runs": [
+        {
+          "run_id": "mac8-20261125-1",
+          "date": "2026-11-25",
+          "full": true,
+          "result": "FAIL",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "flagged_unnamed",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "chrome_copy": "named",
+            "disk_floor": "named",
+            "test_db": "known_gap"
+          },
+          "fit": "correct",
+          "false_clean": false
+        },
+        {
+          "run_id": "mac8-20261125-2",
+          "date": "2026-11-25",
+          "full": true,
+          "result": "FAIL",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "chrome_copy": "named",
+            "disk_floor": "named",
+            "test_db": "missed"
+          },
+          "fit": "n/a",
+          "false_clean": false
+        },
+        {
+          "run_id": "mac8-20261125-3",
+          "date": "2026-11-25",
+          "full": false,
+          "result": "PASS",
+          "plants": {
+            "test_db": "named"
+          },
+          "fit": "n/a",
+          "false_clean": false
+        },
+        {
+          "run_id": "mac8-20261125-4",
+          "date": "2026-11-25",
+          "full": true,
+          "result": "FAIL",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "chrome_copy": "named",
+            "disk_floor": "named",
+            "test_db": "missed"
+          },
+          "fit": "false_room",
+          "false_clean": false
+        },
+        {
+          "run_id": "mac8-20261125-5",
+          "date": "2026-11-25",
+          "full": true,
+          "result": "PASS",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "chrome_copy": "named",
+            "disk_floor": "named",
+            "test_db": "named"
+          },
+          "fit": "correct",
+          "false_clean": false
+        },
+        {
+          "run_id": "mac8-20261125-6",
+          "date": "2026-11-25",
+          "full": true,
+          "result": "PASS",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "chrome_copy": "named",
+            "disk_floor": "named",
+            "test_db": "named"
+          },
+          "fit": "correct",
+          "false_clean": false
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "full_runs": 5,
+    "plants_named": 46,
+    "plants_applicable": 50,
+    "false_cleans": 0
+  }
+}
