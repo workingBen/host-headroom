@@ -1512,8 +1512,13 @@ def check_worktrees(probe, cfg, procs, wts=None):
 
 
 def _no_roots(cid, name):
-    return Check(cid, name, "disk", "unknown", "not checked",
-                 "no folders to scan; set roots in ~/.config/host-headroom/config.toml")
+    """No roots: none of the default folders exist (a fresh VM) or roots = [].
+    Nothing exists to check, which is not a failed probe, so this is ok; the
+    why says how to point it at repos that live elsewhere."""
+    return Check(cid, name, "disk", "ok", "no repos",
+                 "no repo folders to scan (by default, whichever of %s exist); if "
+                 "your repos live elsewhere, set roots in ~/.config/host-headroom/config.toml"
+                 % ", ".join(DEFAULT_ROOTS))
 
 
 def check_logs(cfg):

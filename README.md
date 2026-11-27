@@ -109,8 +109,9 @@ value has a default that works with no file.
 
 `roots` are the folders scanned for worktrees and big logs: each root and every
 folder one level down is checked for a git repository. Without a config, the roots
-are whichever of `~/code`, `~/src`, `~/projects` and `~/Developer` exist; with no
-roots at all, worktrees and logs report "couldn't check" rather than all clear.
+are whichever of `~/code`, `~/src`, `~/projects` and `~/Developer` exist. With no
+roots at all (a fresh machine), worktrees and logs report "no repos": nothing exists
+to check, so they are not "couldn't check", and the note says where to set roots.
 
 `disk_floor` is the free space a new agent needs. Unset, it is 5 GB inside a
 container and otherwise 20% of the disk, at least 2 GB and at most 15 GB (15 GB

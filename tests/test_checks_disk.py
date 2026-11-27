@@ -277,12 +277,32 @@ class Worktrees(GitCase):
         self.assertEqual(hh._stale_value(["a", "b", "c", "d", "e", "f"]),
                          "6 stale · a, b, c, d and 2 more")
 
-    def test_no_roots_is_unknown_not_clean(self):
+    def test_no_roots_is_ok_and_says_where_to_set_them(self):
+        # A fresh VM has none of the default roots: nothing exists to check,
+        # which is not a failed probe. The why still says how to point it at repos.
         for check in (lambda c: check_worktrees(self.probe, c, []), check_logs):
             c = check(cfg(roots=[]))
-            self.assertEqual(c.status, "unknown")
-            self.assertIn("no folders to scan", c.why)
+            self.assertEqual((c.status, c.value, c.cmd, c.frees), ("ok", "no repos", "", 0))
+            self.assertIn("no repo folders to scan", c.why)
             self.assertIn("config.toml", c.why)
+
+    def test_fresh_machine_with_no_roots_has_nothing_unknown_from_them(self):
+        from tests.fixture_probe import FixtureProbe
+        probe = FixtureProbe("linux-host")
+        probe.commands = dict(probe.commands, **{
+            "ps -axo pid=,ppid=,etime=,rss=,%cpu=,command=": "1 0 05:00 1000 0.0 init\n"})
+        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "test_dbs",
+                                                    "chrome_copies", "servers"]})
+        r = hh.readings(probe, conf, cache={}, now=1795000000.0)
+        self.assertNotIn("Old worktrees", r["verdict"]["unknown"])
+        self.assertNotIn("Big logs", r["verdict"]["unknown"])
+
+    def test_git_failure_with_roots_is_still_unknown(self):
+        class NoGit(Probe):
+            def run(self, cmd, timeout=5):
+                return None
+        c = check_worktrees(NoGit(), cfg(roots=[self.root]), self.others)
+        self.assertEqual(c.status, "unknown")
 
     def test_no_repos_is_ok(self):
         c = check_worktrees(self.probe, cfg(roots=[os.path.join(self.tmp, "none")]), [])
