@@ -1533,7 +1533,7 @@ def check_logs(cfg):
     if not cfg.roots:
         return _no_roots("logs", "Big logs")
     limit = cfg.thresholds["log_bytes"]
-    seen, big = set(), []
+    seen, big, sizes = set(), [], []
     for root in cfg.roots:
         root = glob.escape(os.path.expanduser(root))
         for pat in ("log/*.log", "*/log/*.log", "*/*/log/*.log"):
@@ -1546,15 +1546,17 @@ def check_logs(cfg):
                     size = os.stat(f).st_size
                 except OSError:
                     continue
+                sizes.append((f, size))
                 if size > limit:
                     big.append((f, size))
     if not big:
-        return Check("logs", "Big logs", "disk", "ok", "none", "no log is over %d MB" % (limit // MB))
+        return Check("logs", "Big logs", "disk", "ok", "none", "no log is over %d MB" % (limit // MB),
+                     sizes=sizes)
     return Check("logs", "Big logs", "disk", "warn", "%d over %d MB" % (len(big), limit // MB),
                  ", ".join("%s (%s GB)" % (f, "%.2f" % (s / GB)) for f, s in big),
                  "Empty the log files you don't need; they grow without limit.",
                  "\n".join(": > " + shlex.quote(f) for f, _ in big),
-                 sum(s for _, s in big), "disk")
+                 sum(s for _, s in big), "disk", sizes=sizes)
 
 
 _UNSET = object()
@@ -1637,6 +1639,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
     dbs = [(nm, sizes.get(nm, 0)) for nm in names]
     dbs.sort(key=lambda t: (-t[1], t[0]))
     n, total = len(dbs), sum(sz for _, sz in dbs)
+    measured = [(nm, sz) for nm, sz in dbs if nm in sizes]
     value = "%d · %s GB" % (n, _gb1(total)) if sized or not names else "%d · size unknown" % n
     unsized = " (sizes couldn't be read)" if names and not sized else ""
     has_wt = any(_WT_DB.match(name) for name, _ in dbs)
@@ -1656,7 +1659,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         return Check("test_dbs", "Test databases", "disk", status, value, why,
                      "Drop the databases whose worktree is gone.",
                      "\n".join("dropdb --if-exists " + shlex.quote(nm) for nm, _ in gone),
-                     sum(sz for _, sz in gone), "disk")
+                     sum(sz for _, sz in gone), "disk", sizes=measured)
     why = ("%d test databases is a lot; drop the ones no worktree uses" % n
            if n > 20 else "%d test databases" % n)
     if dbs:
@@ -1665,7 +1668,8 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         why += " (couldn't list worktrees, so none are called leftover)"
     elif unjudged:
         why += " (%d worktree databases not judged: their repo isn't under roots)" % len(unjudged)
-    return Check("test_dbs", "Test databases", "disk", status, value, why + unsized)
+    return Check("test_dbs", "Test databases", "disk", status, value, why + unsized,
+                 sizes=measured)
 
 
 def _glob_mine(pattern):
@@ -1710,14 +1714,15 @@ def check_chrome_copies(probe, pattern=None, sized=True):
                      "no leftover Chrome copies")
     status = "red" if total > GB else "warn" if total > 300 * MB else "ok"
     why = "Chrome left %s of itself" % _copies(len(paths)) + (" (some folders couldn't be read)" if partial else "")
+    sizes = [("Chrome leftover copies", total)]
     if status == "ok":
         if partial:
             status = "unknown"
         return Check("chrome_copies", "Chrome leftover copies", "disk", status,
-                     "%s GB" % _gb1(total), why)
+                     "%s GB" % _gb1(total), why, sizes=sizes)
     return Check("chrome_copies", "Chrome leftover copies", "disk", status,
                  "%s GB" % _gb1(total), why, _CHROME_FIX,
-                 "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk")
+                 "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk", sizes=sizes)
 
 
 def _tmpdir():
@@ -1760,7 +1765,8 @@ def check_leftovers(probe):
                  "Delete old render folders once no render is running." if status != "ok" else "",
                  "\n".join("rm -rf " + shlex.quote(p) for p in paths)
                  if status in ("warn", "red") else "",
-                 total if status in ("warn", "red") else 0, "disk")
+                 total if status in ("warn", "red") else 0, "disk",
+                 sizes=[(os.path.basename(p), n) for n, p in sized])
 
 
 SCRATCH_STALE_SECS = 36 * 3600
@@ -1894,8 +1900,30 @@ def check_watches(cfg):
         flagged = status in ("warn", "red")
         checks.append(Check("watch:" + w.label, w.label, "disk", status, "%s GB" % _gb1(total),
                             why, w.fix if flagged else "", w.cmd if flagged else "",
-                            total if flagged else 0, "disk" if flagged else ""))
+                            total if flagged else 0, "disk" if flagged else "",
+                            sizes=[(w.label, total)]))
     return checks
+
+
+TOP_SPACE_USERS = 5
+
+
+def explain_disk(checks, worktrees):
+    """When disk is red or warn, add one line to the disk check naming the
+    biggest space users this run already measured, under their own warn lines
+    or not. Reuses sizes only: a worktree nobody sized is left out, not walked."""
+    disk = next((c for c in checks if c.id == "disk"), None)
+    if disk is None or disk.status not in ("red", "warn"):
+        return
+    users = [(n, label) for c in checks for label, n in c.sizes if n > 0]
+    users += [(w._sizes["size"], "%s (worktree)" % os.path.basename(w.path))
+              for w in worktrees if w._sizes.get("size")]
+    if not users:
+        return
+    users.sort(key=lambda t: (-t[0], t[1]))
+    line = "Biggest space users measured: " + ", ".join(
+        "%s %s" % (label, _gb(n)) for n, label in users[:TOP_SPACE_USERS])
+    disk.fix = (disk.fix + "\n" + line) if disk.fix else line
 
 
 # --------------------------------------------------------------- verdict
@@ -2211,6 +2239,7 @@ def readings(probe, cfg, cache=None, now=None):
     checks += [c for c in check_watches(cfg) if _on(cfg, c.id)]
     free = disk_free(probe, env)
     v = compute_verdict(env, mem, free, agents, wts or [], checks, cfg, cache)
+    explain_disk(checks, wts or [])     # after the verdict, which sizes the worktrees
     m, d = _freed(v.needs)
     verdict = dataclasses.asdict(v)
     verdict.update(needs=[c.id for c in v.needs], freed=m + d)

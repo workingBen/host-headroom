@@ -333,6 +333,76 @@ class Disk(unittest.TestCase):
         self.assertIsInstance(disk_free(Probe(), env()), int)
 
 
+class DiskExplained(TempCase):
+    """When disk is short, the disk check names the biggest things already sized."""
+
+    def chk(self, cid, status="ok", sizes=()):
+        return hh.Check(cid, cid, "disk", status, "", "", sizes=list(sizes))
+
+    def test_red_disk_lists_top_five_biggest_first(self):
+        wt = hh.Worktree("/w/wt-a", "b", [], 0, True, True, False, "/w/app")
+        wt._sizes["size"] = 3 * GB
+        unmeasured = hh.Worktree("/w/wt-b", "b", [], 0, True, True, False, "/w/app")
+        checks = [self.chk("disk", "red"),
+                  self.chk("claude_scratch", sizes=[("Claude Code scratch", int(4.9 * GB))]),
+                  self.chk("watch:Cache", sizes=[("Cache", 200 * MB)]),
+                  self.chk("logs", sizes=[("/w/app/log/dev.log", 90 * MB)]),
+                  self.chk("leftovers", sizes=[("remotion-x", GB), ("remotion-y", 0)]),
+                  self.chk("test_dbs", sizes=[("app_test", 500 * MB)]),
+                  self.chk("agent_files", sizes=[("Agent files", 10 * MB)])]
+        hh.explain_disk(checks, [wt, unmeasured])
+        line = checks[0].fix
+        self.assertEqual(line, "Biggest space users measured: Claude Code scratch 4.9 GB, "
+                         "wt-a (worktree) 3 GB, remotion-x 1 GB, app_test 500 MB, Cache 200 MB")
+        self.assertNotIn("wt-b", line)         # never measured: no new scan for this
+
+    def test_ok_disk_is_left_alone(self):
+        checks = [self.chk("disk", "ok"), self.chk("x", sizes=[("X", GB)])]
+        hh.explain_disk(checks, [])
+        self.assertEqual(checks[0].fix, "")
+        checks[0].status = "warn"
+        hh.explain_disk(checks, [])
+        self.assertEqual(checks[0].fix, "Biggest space users measured: X 1 GB")
+
+    def test_checks_record_what_they_sized(self):
+        write(os.path.join(self.tmp, "cache", "f"), 3000)
+        w = Watch("Cache", [os.path.join(self.tmp, "cache", "*")], 10 ** 9, 10 ** 10)
+        self.assertEqual(check_watches(cfg(watches=[w]))[0].sizes, [("Cache", 3000)])
+        write(os.path.join(self.tmp, "app", "log", "dev.log"), 50)
+        os.makedirs(os.path.join(self.tmp, "app", ".git"))
+        c = check_logs(cfg(roots=[self.tmp]))
+        self.assertEqual(c.sizes, [(os.path.join(self.tmp, "app", "log", "dev.log"), 50)])
+        write(os.path.join(self.tmp, "remotion-abc", "f"), 70)
+        class _Linux(Probe):
+            platform = "linux"
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
+            self.assertEqual(check_leftovers(_Linux()).sizes,
+                             [("remotion-abc", 70)])
+        class Pg(Probe):
+            def which(self, name):
+                return "/bin/psql"
+            def run(self, cmd, timeout=5):
+                return pg_reply(cmd, "app_test|5000\n")
+        self.assertEqual(check_test_dbs(Pg(), cfg(), wts=[]).sizes, [("app_test", 5000)])
+
+    def test_readings_explains_a_red_disk(self):
+        from tests.fixture_probe import FixtureProbe
+        probe = FixtureProbe("linux-host")
+        probe.commands = dict(probe.commands, **{
+            "ps -axo pid=,ppid=,etime=,rss=,%cpu=,command=": "1 0 05:00 1000 0.0 init\n"})
+        write(os.path.join(self.tmp, "cache", "f"), 3000)
+        conf = hh._build({"roots": [], "disk_floor": "1000TB",
+                          "disabled": ["leftovers", "agent_files", "claude_scratch",
+                                       "test_dbs", "chrome_copies", "servers"],
+                          "watch": [{"label": "Cache", "paths": [os.path.join(self.tmp, "cache")],
+                                     "warn": "1GB", "red": "2GB"}]})
+        r = hh.readings(probe, conf, cache={}, now=1795000000.0)
+        disk = [c for c in r["checks"] if c["id"] == "disk"][0]
+        self.assertEqual(disk["status"], "red")
+        self.assertIn("Biggest space users measured: Cache 0 MB", disk["fix"])
+        self.assertNotIn("sizes", disk)
+
+
 class Others(TempCase):
     def test_chrome_copies_cmd_quotes_path(self):
         clone = os.path.join(self.tmp, "ab cd", "X", "com.google.Chrome.code_sign_clone")
