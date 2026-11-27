@@ -112,6 +112,10 @@ folder one level down is checked for a git repository. Without a config, the roo
 are whichever of `~/code`, `~/src`, `~/projects` and `~/Developer` exist; with no
 roots at all, worktrees and logs report "couldn't check" rather than all clear.
 
+`disk_floor` is the free space a new agent needs. Unset, it is 5 GB inside a
+container and otherwise 20% of the disk, at least 2 GB and at most 15 GB (15 GB
+when the disk size can't be read).
+
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
 `servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
 `leftovers`, `agent_files`, and `watch:<label>` for a watched folder.

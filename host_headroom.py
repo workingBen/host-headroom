@@ -61,6 +61,13 @@ class Probe:
         """Path of an executable on PATH, or None."""
         return shutil.which(name)
 
+    def statvfs(self, path):
+        """os.statvfs of a path, or None if it cannot be read."""
+        try:
+            return os.statvfs(path)
+        except (OSError, ValueError):
+            return None
+
     def cpu_count(self):
         return os.cpu_count() or 1
 
@@ -73,6 +80,7 @@ class Env:
     mem_total: int       # bytes; the limit when in a container
     host_mem_total: int  # bytes
     cpus: float
+    disk_total: "int | None" = None  # bytes on the checked volume; None if unreadable
 
 
 def _int(text):
@@ -134,24 +142,37 @@ def _gb(n):
     return "%d GB" % round(gb)
 
 
+def _disk_volume(probe):
+    """The volume the disk check reads: the Data volume on macOS, else /."""
+    data = "/System/Volumes/Data"
+    return data if probe.platform == "darwin" and probe.exists(data) else "/"
+
+
+def _disk_total(probe):
+    """Total bytes of the checked volume, or None."""
+    s = probe.statvfs(_disk_volume(probe))
+    return s.f_blocks * s.f_frsize if s else None
+
+
 def detect_env(probe):
     """Work out where we are running. Never raises; falls back sensibly."""
     host_mem = _host_memory(probe)
     cpus = probe.cpu_count()
+    disk = _disk_total(probe)
     if probe.platform == "darwin":
         cpus = _int(probe.run(["sysctl", "-n", "hw.ncpu"])) or cpus
-        return Env("macos", "Mac, " + _gb(host_mem), host_mem, host_mem, cpus)
+        return Env("macos", "Mac, " + _gb(host_mem), host_mem, host_mem, cpus, disk)
 
     limit = _cgroup_limit(probe, host_mem)
     if limit is None and not _in_container_marker(probe):
-        return Env("linux", "Linux, " + _gb(host_mem), host_mem, host_mem, cpus)
+        return Env("linux", "Linux, " + _gb(host_mem), host_mem, host_mem, cpus, disk)
 
     cpus = _cgroup_cpus(probe) or cpus
     if limit is None:
         label = "Container, no memory limit (host has %s)" % _gb(host_mem)
-        return Env("container", label, host_mem, host_mem, cpus)
+        return Env("container", label, host_mem, host_mem, cpus, disk)
     label = "Container, %s limit (host has %s)" % (_gb(limit), _gb(host_mem))
-    return Env("container", label, limit, host_mem, cpus)
+    return Env("container", label, limit, host_mem, cpus, disk)
 
 
 # ------------------------------------------------------------- readings
@@ -553,6 +574,7 @@ def find_agents(procs, agent_patterns, test_patterns,
 # $HOST_HEADROOM_CONFIG or ~/.config/host-headroom/config.toml; all optional.
 #   roots = ["~/code"]    port_range = [3000, 9999]    disabled = ["chrome_copies"]
 #   idle_default = "0.8GB"  tests_default = "3GB"  disk_floor = "15GB"  mem_floor_pct = 15
+#   (disk_floor unset: 5 GB in a container, else 20% of the disk, from 2 GB up to 15 GB)
 #   test_patterns = ["pytest"]    # server_patterns likewise; both replace defaults
 #   [agents]                      # name = regex, added to the built-in agents
 #   mytool = '(^|/)mytool( |$)'
@@ -616,10 +638,24 @@ def parse_size(value, what="size"):
                       % (what, value))
 
 
+DISK_FLOOR_PCT = 20                 # of the volume's total size, outside containers
+DISK_FLOOR_MIN = 2 * GB
+DISK_FLOOR_MAX = 15 * GB
+CONTAINER_DISK_FLOOR = 5 * GB
+
+
 def disk_floor_for(cfg, env):
+    """Free space a new agent needs: config disk_floor if set; 5 GB in a container;
+    else 20% of the disk, at least 2 GB and at most 15 GB (15 GB if the size is
+    unknown). A fixed 15 GB was most of a small VM's disk (wild run, 10 GB disk)."""
     if cfg.disk_floor is not None:
         return cfg.disk_floor
-    return (5 if env.kind == "container" else 15) * GB
+    if env.kind == "container":
+        return CONTAINER_DISK_FLOOR
+    total = getattr(env, "disk_total", None)
+    if not total:
+        return DISK_FLOOR_MAX
+    return min(DISK_FLOOR_MAX, max(DISK_FLOOR_MIN, total * DISK_FLOOR_PCT // 100))
 
 
 # -- the TOML subset parser
@@ -1268,13 +1304,8 @@ def _mine(path):
 
 def disk_free(probe, env):
     """Free bytes on the machine's main volume, or None."""
-    data = "/System/Volumes/Data"
-    path = data if probe.platform == "darwin" and probe.exists(data) else "/"
-    try:
-        s = os.statvfs(path)
-    except OSError:
-        return None
-    return s.f_bavail * s.f_frsize
+    s = probe.statvfs(_disk_volume(probe))
+    return s.f_bavail * s.f_frsize if s else None
 
 
 def check_disk(probe, env, cfg):
@@ -1975,16 +2006,6 @@ def write_cache(path, r, now=None):
         pass
 
 
-def _disk_total(probe):
-    data = "/System/Volumes/Data"
-    path = data if probe.platform == "darwin" and probe.exists(data) else "/"
-    try:
-        s = os.statvfs(path)
-    except OSError:
-        return None
-    return s.f_blocks * s.f_frsize
-
-
 def _check_dict(c):
     d = dataclasses.asdict(c)
     d["frees_pids"] = {str(k): v for k, v in c.frees_pids.items()}
@@ -2083,7 +2104,7 @@ def readings(probe, cfg, cache=None, now=None):
             ". Couldn't check: " + ", ".join(v.unknown) if v.unknown else "")
     return {"version": VERSION, "checked_at": _stamp(now),
             "env": dataclasses.asdict(env), "memory": dataclasses.asdict(mem),
-            "disk": {"free": free, "total": _disk_total(probe)},
+            "disk": {"free": free, "total": env.disk_total},
             "agents": [_agent_dict(a) for a in agents],
             "worktrees": [_worktree_dict(w) for w in wts or []],
             "largest_test_run": max([t.memory for t in test_runs(procs, cfg.test_patterns)],

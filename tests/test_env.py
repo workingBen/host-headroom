@@ -17,6 +17,9 @@ class NothingProbe(Probe):
     def exists(self, path):
         return False
 
+    def statvfs(self, path):
+        return None
+
 
 class EnvTest(unittest.TestCase):
     def test_macos_label(self):
@@ -29,6 +32,13 @@ class EnvTest(unittest.TestCase):
         env = detect_env(FixtureProbe("linux-host"))
         self.assertEqual((env.kind, env.mem_total), ("linux", 64 * GB))
         self.assertEqual(env.label, "Linux, 64 GB")
+
+    def test_disk_total_comes_from_the_probe(self):
+        probe = FixtureProbe("linux-host")
+        probe.commands = dict(probe.commands, statvfs={
+            "f_blocks": 10 * GB // 4096, "f_bavail": 3 * GB // 4096, "f_frsize": 4096})
+        self.assertEqual(detect_env(probe).disk_total, 10 * GB)
+        self.assertIsNone(detect_env(NothingProbe()).disk_total)
 
     def test_container_v2_limit(self):
         env = detect_env(FixtureProbe("container-v2"))

@@ -3,10 +3,12 @@
 Layout: `platform` (file, "darwin" or "linux"), `commands.json` (keys are the
 command joined with single spaces; the special key "cpu_count" sets the CPU
 count), and `fs/` (paths mirror the real filesystem, so /sys/fs/cgroup/memory.max
-is fs/sys/fs/cgroup/memory.max). A missing key or file means None/False.
+is fs/sys/fs/cgroup/memory.max). A missing key or file means None/False, except
+"statvfs" ({"f_blocks", "f_bavail", "f_frsize"}): without it the real disk is read.
 """
 import json
 import os
+import types
 
 from host_headroom import Probe
 
@@ -43,6 +45,10 @@ class FixtureProbe(Probe):
 
     def readlink(self, path):
         return self.commands.get("links", {}).get(path)
+
+    def statvfs(self, path):
+        fake = self.commands.get("statvfs")
+        return types.SimpleNamespace(**fake) if fake else super().statvfs(path)
 
     def cpu_count(self):
         return self.commands.get("cpu_count") or super().cpu_count()
