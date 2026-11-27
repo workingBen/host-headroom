@@ -1,9 +1,11 @@
+import os
+import tempfile
 import unittest
 
 from host_headroom import (GB, Agent, Check, Env, Memory, Probe, Proc,
                            check_memory, check_orphans, check_servers,
                            check_stuck_tests, check_suites_at_once,
-                           find_agents)
+                           find_agents, read_listeners_from_proc)
 
 
 def cfg():
@@ -20,6 +22,8 @@ def env(total_gb):
 
 
 class FakeProbe(Probe):
+    proc_root = "/nonexistent/proc"   # never the real /proc of the test machine
+
     def __init__(self, platform, commands=None, cwds=None):
         self.platform = platform
         self.commands = commands or {}
@@ -166,6 +170,67 @@ class Servers(unittest.TestCase):
         self.assertIn("couldn't check: lsof", c.why)
         c = check_servers(FakeProbe("linux"), [], cfg())
         self.assertIn("couldn't check: ss", c.why)
+
+
+# /proc/net/tcp columns: sl local rem st ... uid timeout inode. 0A is LISTEN.
+TCP = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt"
+       "   uid  timeout inode\n"
+       "   0: 0100007F:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000"
+       "     0        0 555 1 0000000000000000 100 0 0 10 0\n"
+       "   1: 0100007F:0BB8 0100007F:D431 01 00000000:00000000 00:00000000 00000000"
+       "     0        0 556 1 0000000000000000 20 4 30 10 -1\n")
+TCP6 = ("  sl  local_address                         remote_address"
+        "                        st tx_queue rx_queue tr tm->when retrnsmt"
+        "   uid  timeout inode\n"
+        "   0: 00000000000000000000000000000000:1435 00000000000000000000000000000000:0000"
+        " 0A 00000000:00000000 00:00000000 00000000     0        0 777 1 0 100 0 0 10 0\n")
+
+
+class ProcListeners(unittest.TestCase):
+    """Linux without `ss`: listeners come from /proc/net/tcp{,6} and fd links."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(tmp.name, "proc")
+        os.makedirs(os.path.join(self.root, "net"))
+        with open(os.path.join(self.root, "net", "tcp"), "w") as f:
+            f.write(TCP)
+        with open(os.path.join(self.root, "net", "tcp6"), "w") as f:
+            f.write(TCP6)
+        self.fds(100, {"3": "socket:[555]", "4": "socket:[556]", "5": "/dev/null"})
+        self.fds(101, {"7": "socket:[777]"})
+        os.makedirs(os.path.join(self.root, "102"))    # fd folder unreadable: skipped
+
+    def fds(self, pid, links):
+        d = os.path.join(self.root, str(pid), "fd")
+        os.makedirs(d)
+        for fd, target in links.items():
+            os.symlink(target, os.path.join(d, fd))
+
+    def probe(self):
+        p = FakeProbe("linux")
+        p.proc_root = self.root
+        return p
+
+    def test_reads_listen_sockets_and_owners(self):
+        self.assertEqual(read_listeners_from_proc(self.root), {100: {3000}, 101: {5173}})
+
+    def test_unreadable_proc_is_none(self):
+        self.assertIsNone(read_listeners_from_proc(os.path.join(self.root, "missing")))
+
+    def test_no_ss_falls_back_to_proc(self):
+        procs = [proc(100, 1, "rails server", secs=50000),
+                 proc(101, 1, "vite", secs=100)]
+        c = check_servers(self.probe(), procs, cfg())
+        self.assertEqual((c.status, c.value, c.cmd), ("warn", "2 listening", "kill 100"))
+        self.assertIn("3000", c.fix)
+
+    def test_ss_still_preferred(self):
+        p = self.probe()
+        p.commands = {"ss -ltnpH": SS}
+        c = check_servers(p, [proc(100, 1, "rails server", secs=50000)], cfg())
+        self.assertEqual(c.value, "1 listening")
 
 
 class Orphans(unittest.TestCase):

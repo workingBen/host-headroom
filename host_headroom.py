@@ -998,8 +998,63 @@ def _server_root(p, by_pid, cfg):
     return found
 
 
+_SOCKET_LINK = re.compile(r"^socket:\[(\d+)\]$")
+
+
+def read_listeners_from_proc(root="/proc"):
+    """{pid: {ports}} of TCP listeners, read from a /proc tree (Linux without `ss`).
+
+    Listening sockets (state 0A) come from net/tcp and net/tcp6; each socket's
+    inode is matched to a process through its /proc/<pid>/fd/* links. A process
+    whose fds can't be read (another user's, or gone mid-read) is skipped. None
+    only when /proc itself can't be read.
+    """
+    inodes, readable = {}, False
+    for name in ("tcp", "tcp6"):
+        try:
+            with open(os.path.join(root, "net", name), errors="replace") as f:
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        readable = True
+        for line in lines:
+            cols = line.split()
+            if len(cols) < 10 or cols[3] != "0A":
+                continue
+            try:
+                port = int(cols[1].rpartition(":")[2], 16)
+                inode = int(cols[9])
+            except ValueError:
+                continue
+            if inode:
+                inodes[inode] = port
+    if not readable:
+        return None
+    try:
+        names = os.listdir(root) if inodes else []
+    except OSError:
+        return None
+    found = {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        fd_dir = os.path.join(root, name, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                m = _SOCKET_LINK.match(os.readlink(os.path.join(fd_dir, fd)))
+            except OSError:
+                continue
+            if m and int(m.group(1)) in inodes:
+                found.setdefault(int(name), set()).add(inodes[int(m.group(1))])
+    return found
+
+
 def _listeners(probe):
-    """{pid: [ports]} of TCP listeners, or None when lsof/ss cannot be read."""
+    """{pid: [ports]} of TCP listeners, or None when lsof/ss (or /proc) cannot be read."""
     found = {}
     if probe.platform == "darwin":
         out = probe.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"])
@@ -1015,8 +1070,8 @@ def _listeners(probe):
                     found.setdefault(pid, set()).add(int(port))
     else:
         out = probe.run(["ss", "-ltnpH"])
-        if out is None:
-            return None
+        if out is None:               # no ss (slim images): read /proc instead
+            return read_listeners_from_proc(probe.proc_root)
         for line in out.splitlines():
             cols = line.split()
             if len(cols) < 4 or not cols[3].rpartition(":")[2].isdigit():
@@ -1027,7 +1082,7 @@ def _listeners(probe):
 
 
 def check_servers(probe, procs, cfg):
-    tool = "lsof" if probe.platform == "darwin" else "ss"
+    tool = "lsof" if probe.platform == "darwin" else "ss or /proc/net/tcp"
     listeners = _listeners(probe)
     if listeners is None:
         return _unknown("servers", "Dev servers left running", tool)
