@@ -71,6 +71,11 @@ class Probe:
     def cpu_count(self):
         return os.cpu_count() or 1
 
+    def claude_scratch_root(self):
+        """Claude Code's per-user scratch area: /tmp/claude-<uid> (/private/tmp on macOS)."""
+        tmp = "/private/tmp" if self.platform == "darwin" else "/tmp"
+        return "%s/claude-%d" % (tmp, os.getuid())
+
 
 # ------------------------------------------------------------------ env
 @dataclasses.dataclass
@@ -924,6 +929,9 @@ class Check:
     # pid -> bytes freed by stopping it; lets the verdict count a process two
     # checks both name (a stuck run that is also an extra suite) only once.
     frees_pids: dict = dataclasses.field(default_factory=dict)
+    # (label, bytes) of space users this check measured, warn line or not; the
+    # disk check lists the biggest when space is short. Not part of --json.
+    sizes: list = dataclasses.field(default_factory=list)
 
 
 def _gb1(n):
@@ -1755,18 +1763,121 @@ def check_leftovers(probe):
                  total if status in ("warn", "red") else 0, "disk")
 
 
-def check_agent_files():
+SCRATCH_STALE_SECS = 36 * 3600
+SCRATCH_WARN_BYTES = GB
+
+
+def _scan_tree(path):
+    """(bytes, newest mtime, partial) for a folder; never follows symlinks.
+
+    The newest mtime counts folders as well as files, so a file just made or
+    deleted counts as a change. An entry that vanishes mid-walk is skipped,
+    not an error: scratch folders churn while a session runs.
+    """
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return 0, 0.0, False
+    except OSError:
+        return 0, 0.0, True
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_size, st.st_mtime, False
+    total, newest, partial, stack = 0, st.st_mtime, False, [path]
+    while stack:
+        top = stack.pop()
+        try:
+            with os.scandir(top) as it:
+                entries = list(it)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            partial = True
+            continue
+        for e in entries:
+            try:
+                st = e.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                partial = True
+                continue
+            newest = max(newest, st.st_mtime)
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(e.path)
+            else:
+                total += st.st_size
+    return total, newest, partial
+
+
+def check_claude_scratch(probe, root=None, now=None):
+    """Claude Code scratch (root/<project>/<session>/): its size, and the
+    session folders where nothing changed in 36 h, each with its own rm."""
+    root = root or probe.claude_scratch_root()
+    now = time.time() if now is None else now
+    name = "Claude Code scratch"
+    if not os.path.isdir(root) or os.path.islink(root):
+        return Check("claude_scratch", name, "disk", "ok", "none",
+                     "no Claude Code scratch folder at %s" % root)
+    total, partial, stale = 0, False, []
+    try:
+        projects = sorted(os.scandir(root), key=lambda e: e.name)
+    except OSError:
+        return _unknown("claude_scratch", name, "Claude Code scratch (%s)" % root, "disk")
+    for proj in projects:
+        try:
+            is_dir = proj.is_dir(follow_symlinks=False)
+            sessions = sorted(os.scandir(proj.path), key=lambda e: e.name) if is_dir else []
+        except OSError:
+            partial = True
+            continue
+        if not is_dir:
+            n, _, part = _scan_tree(proj.path)
+            total, partial = total + n, partial or part
+            continue
+        for sess in sessions:
+            n, newest, part = _scan_tree(sess.path)
+            total, partial = total + n, partial or part
+            # A folder that couldn't be fully read is never called stale.
+            if (not part and sess.is_dir(follow_symlinks=False)
+                    and now - newest >= SCRATCH_STALE_SECS):
+                stale.append((n, sess.path))
+    stale.sort(key=lambda t: (-t[0], t[1]))
+    stale_total = sum(n for n, _ in stale)
+    note = " (some folders couldn't be read)" if partial else ""
+    why = "%s holds %s GB%s" % (root, _gb1(total), note)
+    if stale:
+        why += "; %d session folder%s idle 36+ h: " % (len(stale), "" if len(stale) == 1 else "s")
+        why += ", ".join("%s (%s GB)" % (os.path.relpath(p, root), _gb1(n)) for n, p in stale[:5])
+        if len(stale) > 5:
+            why += ", +%d more" % (len(stale) - 5)
+    status = "warn" if stale_total >= SCRATCH_WARN_BYTES else "ok"
+    if partial and status == "ok":
+        status = "unknown"
+    value = "%s GB" % _gb1(total) + (" · %d stale" % len(stale) if stale else "")
+    sizes = [(name, total)]
+    if status != "warn":
+        return Check("claude_scratch", name, "disk", status, value, why, sizes=sizes)
+    return Check("claude_scratch", name, "disk", status, value, why,
+                 "Delete session folders where no file changed in 36 hours.",
+                 "\n".join("rm -rf " + shlex.quote(p) for _, p in stale),
+                 stale_total, "disk", sizes=sizes)
+
+
+def check_agent_files(scratch_root=None):
+    """scratch_root: Claude Code's scratch area, which has its own check."""
     home, tmp = os.path.expanduser("~"), _tmpdir()
     paths = [os.path.join(home, ".claude"), os.path.join(home, ".codex")]
     paths += glob.glob(os.path.join(glob.escape(tmp), "claude-*"))
-    total, note, partial = _sized([p for p in paths if os.path.exists(p)])
+    skip = os.path.realpath(scratch_root) if scratch_root else None
+    paths = [p for p in paths if os.path.exists(p) and os.path.realpath(p) != skip]
+    total, note, partial = _sized(paths)
     status = "warn" if total > 8 * GB else "ok"
     if partial and status == "ok":
         status = "unknown"
     return Check("agent_files", "Agent files", "disk", status, "%s GB" % _gb1(total),
                  "~/.claude, ~/.codex and scratch folders hold %s GB%s" % (_gb1(total), note),
                  "Lower Claude Code's cleanupPeriodDays setting so old sessions are removed sooner."
-                 if status == "warn" else "")
+                 if status == "warn" else "", sizes=[("Agent files", total)])
 
 
 def check_watches(cfg):
@@ -2014,6 +2125,7 @@ def write_cache(path, r, now=None):
 def _check_dict(c):
     d = dataclasses.asdict(c)
     d["frees_pids"] = {str(k): v for k, v in c.frees_pids.items()}
+    del d["sizes"]
     return d
 
 
@@ -2088,7 +2200,8 @@ def readings(probe, cfg, cache=None, now=None):
          else check_test_dbs(probe, cfg)),
         ("chrome_copies", lambda: check_chrome_copies(probe)),
         ("leftovers", lambda: check_leftovers(probe)),
-        ("agent_files", check_agent_files),
+        ("claude_scratch", lambda: check_claude_scratch(probe)),
+        ("agent_files", lambda: check_agent_files(probe.claude_scratch_root())),
     ]
     if not procs:                # ps always lists itself: [] means ps failed
         for i, (cid, _) in enumerate(makers):
@@ -2145,7 +2258,8 @@ _FIX_PHRASE = {"chrome_copies": "delete the leftover Chrome copies",
                "servers": "stop the old dev servers",
                "orphans": "stop the orphaned processes",
                "worktrees": "remove the stale worktrees", "logs": "empty the big logs",
-               "leftovers": "delete the render leftovers"}
+               "leftovers": "delete the render leftovers",
+               "claude_scratch": "delete the stale Claude Code scratch folders"}
 
 
 def _when(r):

@@ -119,7 +119,12 @@ when the disk size can't be read).
 
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
 `servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
-`leftovers`, `agent_files`, and `watch:<label>` for a watched folder.
+`leftovers`, `agent_files`, `claude_scratch`, and `watch:<label>` for a watched folder.
+
+`claude_scratch` sizes Claude Code's scratch area (`/tmp/claude-<uid>`, or
+`/private/tmp/claude-<uid>` on macOS) and names each session folder where no file
+has changed in 36 hours, with an `rm -rf` for that exact folder. It warns when those
+stale folders add up to 1 GB or more.
 
 For example, to set the roots, turn off one check and watch a folder:
 

@@ -50,5 +50,8 @@ class FixtureProbe(Probe):
         fake = self.commands.get("statvfs")
         return types.SimpleNamespace(**fake) if fake else super().statvfs(path)
 
+    def claude_scratch_root(self):
+        return self._fs(super().claude_scratch_root())
+
     def cpu_count(self):
         return self.commands.get("cpu_count") or super().cpu_count()

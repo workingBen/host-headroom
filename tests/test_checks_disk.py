@@ -291,7 +291,7 @@ class Worktrees(GitCase):
         probe = FixtureProbe("linux-host")
         probe.commands = dict(probe.commands, **{
             "ps -axo pid=,ppid=,etime=,rss=,%cpu=,command=": "1 0 05:00 1000 0.0 init\n"})
-        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "test_dbs",
+        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch", "test_dbs",
                                                     "chrome_copies", "servers"]})
         r = hh.readings(probe, conf, cache={}, now=1795000000.0)
         self.assertNotIn("Old worktrees", r["verdict"]["unknown"])
@@ -384,6 +384,70 @@ class Others(TempCase):
                 c = check_agent_files()
         self.assertEqual(c.status, "warn")
         self.assertIn("cleanupPeriodDays", c.fix)
+
+    def scratch(self, rel, size, age_hours):
+        path = os.path.join(self.tmp, "claude-501", rel)
+        write(path, size)
+        t = time.time() - age_hours * 3600
+        os.utime(path, (t, t))
+        for d in (os.path.dirname(path), os.path.dirname(os.path.dirname(path))):
+            os.utime(d, (t, t))     # folder mtimes count as changes too
+        return path
+
+    def test_claude_scratch_missing_is_ok(self):
+        c = hh.check_claude_scratch(Probe(), os.path.join(self.tmp, "claude-501"))
+        self.assertEqual((c.id, c.status, c.value, c.cmd), ("claude_scratch", "ok", "none", ""))
+
+    def test_claude_scratch_names_stale_sessions_with_exact_rm(self):
+        root = os.path.join(self.tmp, "claude-501")
+        self.scratch("-Users-alex-code-app/sess-old/big.bin", 2000, 48)
+        self.scratch("-Users-alex-code-app/sess-new/a.bin", 500, 1)
+        self.scratch("-Users-alex-code-web/sess-mixed/old.bin", 3000, 72)
+        self.scratch("-Users-alex-code-web/sess-mixed/sub/new.bin", 10, 2)
+        with mock.patch.object(hh, "SCRATCH_WARN_BYTES", 1000):
+            c = hh.check_claude_scratch(Probe(), root)
+        self.assertEqual(c.status, "warn")
+        stale = os.path.join(root, "-Users-alex-code-app", "sess-old")
+        self.assertEqual(c.cmd, "rm -rf " + stale)       # one exact folder, no glob
+        self.assertNotIn("*", c.cmd)
+        self.assertNotIn("sess-mixed", c.cmd)            # a file changed 2 h ago
+        self.assertNotIn("sess-new", c.cmd)
+        self.assertEqual((c.frees, c.frees_kind), (2000, "disk"))
+        self.assertIn("sess-old", c.why)
+        self.assertEqual(c.sizes, [("Claude Code scratch", 5510)])
+
+    def test_claude_scratch_under_1gb_stale_is_ok(self):
+        root = os.path.join(self.tmp, "claude-501")
+        self.scratch("p/sess-old/f", 2000, 48)
+        c = hh.check_claude_scratch(Probe(), root)
+        self.assertEqual((c.status, c.cmd, c.frees), ("ok", "", 0))
+        self.assertIn("1 session folder idle 36+ h", c.why)
+
+    def test_claude_scratch_loose_files_are_counted_not_unreadable(self):
+        root = os.path.join(self.tmp, "claude-501")
+        self.scratch("p/sess-old/f", 2000, 48)
+        self.scratch("p/loose.json", 30, 48)
+        write(os.path.join(root, "top.out"), 7)
+        c = hh.check_claude_scratch(Probe(), root)
+        self.assertEqual(c.status, "ok")
+        self.assertNotIn("couldn't be read", c.why)
+        self.assertEqual(c.sizes, [("Claude Code scratch", 2037)])
+        self.assertNotIn("loose.json", c.why)          # only session folders are named
+
+    def test_claude_scratch_default_root_uses_uid(self):
+        class Mac(Probe):
+            platform = "darwin"
+        class Lin(Probe):
+            platform = "linux"
+        self.assertEqual(Mac().claude_scratch_root(), "/private/tmp/claude-%d" % os.getuid())
+        self.assertEqual(Lin().claude_scratch_root(), "/tmp/claude-%d" % os.getuid())
+
+    def test_agent_files_does_not_count_the_scratch_root_twice(self):
+        write(os.path.join(self.tmp, "claude-%d" % os.getuid(), "p", "s", "f"), 700)
+        write(os.path.join(self.tmp, ".claude", "f"), 100)
+        with mock.patch.dict(os.environ, {"TMPDIR": self.tmp, "HOME": self.tmp}):
+            c = check_agent_files(os.path.join(self.tmp, "claude-%d" % os.getuid()))
+        self.assertEqual(c.sizes, [("Agent files", 100)])
 
     def test_checks_never_call_tempfile(self):
         # gettempdir() writes a probe file; the tool promises to be read-only.
@@ -611,7 +675,7 @@ class Others(TempCase):
                 if cmd[0] == "psql":
                     return pg_reply(cmd, "app_test_wt_gone|5000\n")
                 return super().run(cmd, timeout)
-        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files",
+        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch",
                                                     "chrome_copies"]})
         r = hh.readings(Pg("linux-host"), conf, cache={}, now=1795000000.0)
         c = [c for c in r["checks"] if c["id"] == "test_dbs"][0]
