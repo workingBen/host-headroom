@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.5
+
+- On Linux without `ss` (slim images often lack it, and `lsof` too), the dev-server check reads `/proc/net/tcp` and `/proc/net/tcp6` and matches listening sockets to processes through `/proc/<pid>/fd`. It says "couldn't check" only when `/proc` itself can't be read.
+- With no repo folders to scan (none of `~/code`, `~/src`, `~/projects` or `~/Developer` exist, as on a fresh VM), Old worktrees and Big logs report "no repos" instead of landing in "Couldn't check". A git failure in a real repo is still "couldn't check".
+- New `claude_scratch` check: sizes Claude Code's scratch area (`/tmp/claude-<uid>`, or `/private/tmp/claude-<uid>` on macOS) and names each session folder where no file has changed in 36 hours, with an `rm -rf` for that exact folder. It warns when those folders total 1 GB or more. Agent files no longer counts that folder too.
+- When disk space is red or warn, the disk check lists the five biggest space users this run already measured (watched folders, Claude Code scratch, agent files, render folders, test databases, logs, worktrees), even when each is under its own warn line.
+- The default disk floor scales with the disk: 20% of the checked volume, at least 2 GB and at most 15 GB (15 GB if the size can't be read). Containers keep 5 GB, and a `disk_floor` in the config still wins. A fixed 15 GB was most of a 10 GB VM's disk.
+
 ## 1.0.4
 
 - On a Mac, available memory no longer counts inactive memory that isn't backed by files. That memory can only be compressed or swapped out, so counting it made host-headroom say "room" on a busy 8 GB Mac where one more agent pushed memory pressure to warning. Expect smaller (more honest) "room" numbers on Macs that have been running for a while.
