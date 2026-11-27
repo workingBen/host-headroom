@@ -6,11 +6,19 @@
 <title>host-headroom</title>
 <meta name="description" content="Is there room for one more AI coding agent on this machine? One read-only command answers, names why, and prints the fix.">
 <meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="host-headroom">
+<meta property="og:description" content="Is there room for one more AI coding agent on this machine? One read-only command answers, names why, and prints the fix.">
+<meta property="og:image" content="https://workingben.github.io/host-headroom/assets/social-card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#top">Skip to content</a>
+<div class="band">
 <nav aria-label="Main"><div class="wrap">
 <a class="brand" href="index.html"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M6 7 H58" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path class="up" d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" height="10" rx="4" fill="none" stroke="currentColor" stroke-width="3.5"/></svg>host-headroom</a>
 <div class="links">
@@ -20,8 +28,7 @@
 <a class="wide" href="https://github.com/workingBen/host-headroom"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>GitHub</a>
 </div>
 </div></nav>
-<main id="main">
-<header class="hero"><div class="wrap"><div>
+<header class="hero" id="top"><div class="wrap"><div>
 <p class="eyebrow">For AI coding agents</p>
 <h1>Is there room for one more agent?</h1>
 </div><div>
@@ -30,9 +37,15 @@
 <a class="alt" href="#install">Or add it to Claude Code <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
 <ul class="facts"><li>Read-only</li><li>One Python file, no dependencies</li><li>macOS, Linux, containers</li></ul>
 </div>
-<figure class="shot hero-video" id="hero-shot"><div class="term"><video autoplay muted loop playsinline preload="metadata" width="1600" height="900" poster="assets/shots/hero-poster.png" aria-label="Side by side: host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 1.2 GB. Three printed fixes are copied and run one at a time, and both views update after each: stopping a stuck test run frees 1.2 GB of memory (ROOM FOR 1), emptying a log frees 14.6 GB of disk (ROOM FOR 2), and stopping a forgotten dev server frees 0.6 GB of memory (ROOM FOR 3)."><source src="assets/shots/hero.mp4" type="video/mp4"><img src="assets/shots/hero.gif" width="960" height="540" alt="host-headroom in the terminal and its web dashboard: ROOM IF YOU FREE 1.2 GB, then three printed fixes run one at a time: ROOM FOR 1, ROOM FOR 2, ROOM FOR 3."></video></div>
-<figcaption class="cap">The same answer in the terminal and the web dashboard, after each of three printed fixes. Sample output on a demo Mac; a real capture replaces it before launch.</figcaption></figure>
 </div></header>
+</div>
+<main id="main">
+<div class="hero-fig"><div class="wrap">
+<figure class="shot hero-video" id="hero-shot"><div class="pinned"><div class="term"><video autoplay muted loop playsinline preload="metadata" width="1600" height="900" poster="assets/shots/hero-poster.png" aria-label="Side by side: host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 1.2 GB. Three printed fixes are copied and run one at a time, and both views update after each: stopping a stuck test run frees 1.2 GB of memory (ROOM FOR 1), emptying a log frees 14.6 GB of disk (ROOM FOR 2), and stopping a forgotten dev server frees 0.6 GB of memory (ROOM FOR 3)."><source src="assets/shots/hero.mp4" type="video/mp4"><img src="assets/shots/hero.gif" width="960" height="540" alt="host-headroom in the terminal and its web dashboard: ROOM IF YOU FREE 1.2 GB, then three printed fixes run one at a time: ROOM FOR 1, ROOM FOR 2, ROOM FOR 3."></video></div>
+<span class="pin-note" aria-hidden="true"><i>FIX 1</i><b>Test run stuck<br>for three days</b></span>
+<span class="pin-room" aria-hidden="true">ROOM FOR 3</span></div>
+<figcaption class="cap">The same answer in the terminal and the web dashboard, after each of three printed fixes. Sample output on a demo Mac; a real capture replaces it before launch.</figcaption></figure>
+</div></div>
 
 <section id="steps"><div class="wrap">
 <h2>Three steps, every time</h2>

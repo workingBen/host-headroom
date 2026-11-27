@@ -6,11 +6,19 @@
 <title>Checks - host-headroom</title>
 <meta name="description" content="Every check host-headroom runs, what it looks at, and the fix it prints.">
 <meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Checks - host-headroom">
+<meta property="og:description" content="Every check host-headroom runs, what it looks at, and the fix it prints.">
+<meta property="og:image" content="https://workingben.github.io/host-headroom/assets/social-card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#top">Skip to content</a>
+<div class="band">
 <nav aria-label="Main"><div class="wrap">
 <a class="brand" href="index.html"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M6 7 H58" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path class="up" d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" height="10" rx="4" fill="none" stroke="currentColor" stroke-width="3.5"/></svg>host-headroom</a>
 <div class="links">
@@ -20,11 +28,14 @@
 <a class="wide" href="https://github.com/workingBen/host-headroom"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>GitHub</a>
 </div>
 </div></nav>
-<main id="main">
-<header class="page-head"><div class="wrap narrow">
+<header class="page-head" id="top"><div class="wrap narrow">
 <p class="eyebrow">Reference</p>
 <h1>Every check</h1>
 <p class="lede">Twelve checks, in the order the report lists them. Each one says what it looks at, why it matters, and the fix it prints. Nothing runs the fix for you.</p>
+</div></header>
+</div>
+<main id="main">
+<div class="toc-wrap"><div class="wrap narrow">
 <ul class="toc">
 <li><a href="#memory">Memory</a></li>
 <li><a href="#stuck_tests">Stuck test runs</a></li>
@@ -39,7 +50,7 @@
 <li><a href="#leftovers">Render leftovers</a></li>
 <li><a href="#agent_files">Agent files</a></li>
 </ul>
-</div></header>
+</div></div>
 
 <section class="check" id="memory"><div class="wrap narrow">
 <h2>Memory <code>memory</code></h2>

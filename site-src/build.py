@@ -364,11 +364,16 @@ def build_readme(path=README, results=RESULTS):
 
 
 # ------------------------------------------------------------------ pages
-def page(main, *, title, description, current):
+BAND_END = "<!-- band-end -->\n"
+
+
+def page(text, *, title, description, current):
+    """The part of a page template above BAND_END goes on the dark band with the nav."""
+    head, main = text.split(BAND_END)
     cur = {k: (' aria-current="page"' if k == current else "")
            for k in ("how", "checks", "results")}
     return _template("base.html").substitute(
-        title=e(title), description=e(description), main=main,
+        title=e(title), description=e(description), head=head.rstrip("\n"), main=main,
         version=e(host_headroom.VERSION),
         cur_how=cur["how"], cur_checks=cur["checks"], cur_results=cur["results"],
         script=COPY_SCRIPT if current == "index" else "")

@@ -118,6 +118,18 @@ class TestBuild(Built):
                              read(os.path.join(self.out, page)),
                              "%s is stale: run python3 site-src/build.py" % page)
 
+    def test_every_page_has_a_link_preview(self):
+        card = "https://workingben.github.io/host-headroom/assets/social-card.jpg"
+        self.assertTrue(os.path.isfile(os.path.join(DOCS, "assets", "social-card.jpg")))
+        for page in PAGES:
+            html = read(os.path.join(self.out, page))
+            title = re.search(r"<title>(.*?)</title>", html).group(1)
+            self.assertIn('<meta property="og:title" content="%s">' % title, html)
+            self.assertIn('<meta property="og:image" content="%s">' % card, html)
+            self.assertIn('<meta property="og:image:width" content="1200">', html)
+            self.assertIn('<meta property="og:image:height" content="630">', html)
+            self.assertIn('<meta name="twitter:card" content="summary_large_image">', html)
+
     def test_every_check_has_a_section(self):
         html = read(os.path.join(self.out, "checks.html"))
         for cid in host_headroom.CHECK_IDS:
