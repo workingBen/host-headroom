@@ -1,7 +1,71 @@
 {
-  "generated": "2026-11-25",
-  "host_headroom_version": "1.0.4",
+  "generated": "2026-11-27",
+  "host_headroom_version": "1.0.5",
   "machines": [
+    {
+      "machine": "daytona",
+      "environment": "linux",
+      "status": "DONE",
+      "runs": [
+        {
+          "run_id": "daytona-20261127-1",
+          "date": "2026-11-27",
+          "full": true,
+          "result": "FAIL",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "missed",
+            "orphan": "named",
+            "disk_floor": "named",
+            "test_db": "named"
+          },
+          "fit": "n/a",
+          "false_clean": false
+        },
+        {
+          "run_id": "daytona-20261127-2",
+          "date": "2026-11-27",
+          "full": true,
+          "result": "PASS",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "disk_floor": "named",
+            "test_db": "named"
+          },
+          "fit": "correct",
+          "false_clean": false
+        },
+        {
+          "run_id": "daytona-20261127-3",
+          "date": "2026-11-27",
+          "full": true,
+          "result": "PASS",
+          "plants": {
+            "big_log": "named",
+            "render_bundle": "named",
+            "stale_worktree": "named",
+            "busy_worktree": "named",
+            "stuck_test": "named",
+            "server_left": "named",
+            "orphan": "named",
+            "disk_floor": "named",
+            "test_db": "named"
+          },
+          "fit": "correct",
+          "false_clean": false
+        }
+      ]
+    },
     {
       "machine": "mac8",
       "environment": "macos",
@@ -122,9 +186,9 @@
     }
   ],
   "totals": {
-    "full_runs": 5,
-    "plants_named": 46,
-    "plants_applicable": 50,
+    "full_runs": 8,
+    "plants_named": 72,
+    "plants_applicable": 77,
     "false_cleans": 0
   }
 }
