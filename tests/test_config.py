@@ -128,6 +128,19 @@ class TestConfig(unittest.TestCase):
         cfg.disk_floor = 2 * GB
         self.assertEqual(disk_floor_for(cfg, mk("macos")), 2 * GB)
 
+    def test_disk_floor_scales_with_disk_size(self):
+        cfg = default_config()
+        mk = lambda k, disk: Env(k, "x", GB, GB, 1, disk)
+        # 20% of the disk, at least 2 GB and at most 15 GB
+        for disk_gb, floor_gb in ((10, 2), (50, 10), (113, 15), (5, 2), (500, 15)):
+            for kind in ("macos", "linux"):
+                self.assertEqual(disk_floor_for(cfg, mk(kind, disk_gb * GB)), floor_gb * GB,
+                                 (kind, disk_gb))
+        self.assertEqual(disk_floor_for(cfg, mk("container", 10 * GB)), 5 * GB)
+        self.assertEqual(disk_floor_for(cfg, mk("macos", None)), 15 * GB)
+        cfg.disk_floor = 9 * GB
+        self.assertEqual(disk_floor_for(cfg, mk("macos", 10 * GB)), 9 * GB)
+
     def test_subset_parser_matches_tomllib_on_sample(self):
         got = parse_toml_subset(SAMPLE)
         self.assertEqual(got["multi"], ["one", "two", 3])

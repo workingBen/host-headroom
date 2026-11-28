@@ -1,4 +1,4 @@
-host-headroom 1.0.4 · Mac, 8 GB · Nov 25, 9:26 PM
+host-headroom 1.0.5 · Mac, 8 GB · Nov 25, 9:26 PM
 
 ROOM FOR 1
   1 idle session, or 0 that runs its tests
@@ -17,6 +17,7 @@ Problems
       $ kill 5150
   ! Disk space               16.2 GB free
       free space is within twice the 15 GB floor
+      Biggest space users measured: /Users/alex/code/shop/log/test.log 15 GB
   ! Big logs                 1 over 100 MB
       /Users/alex/code/shop/log/test.log (14.60 GB)
       Empty the log files you don't need; they grow without limit.

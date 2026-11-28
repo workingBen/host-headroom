@@ -67,13 +67,14 @@ something is unknown.
 | [Test suites at once](https://workingben.github.io/host-headroom/checks.html#suites_at_once) | More than one full suite at a time on 16 GB or less | macOS, Linux, containers |
 | [Dev servers left running](https://workingben.github.io/host-headroom/checks.html#servers) | Servers on ports 3000 to 9999 up for more than 12 hours | macOS, Linux, containers |
 | [Orphaned processes](https://workingben.github.io/host-headroom/checks.html#orphans) | Test runs and servers whose agent has exited | macOS, Linux, containers |
-| [Disk space](https://workingben.github.io/host-headroom/checks.html#disk) | Free space against a floor | macOS, Linux, containers |
+| [Disk space](https://workingben.github.io/host-headroom/checks.html#disk) | Free space against a floor (20% of the disk, 2 to 15 GB; 5 GB in a container); when short, the biggest space users it measured | macOS, Linux, containers |
 | [Old worktrees](https://workingben.github.io/host-headroom/checks.html#worktrees) | Merged, clean worktrees nobody has edited for seven days | macOS, Linux, containers |
 | [Big logs](https://workingben.github.io/host-headroom/checks.html#logs) | Project log files over 100 MB | macOS, Linux, containers |
 | [Test databases](https://workingben.github.io/host-headroom/checks.html#test_dbs) | Postgres test databases, and ones whose worktree is gone | macOS, Linux, containers |
 | [Chrome leftover copies](https://workingben.github.io/host-headroom/checks.html#chrome_copies) | Whole-app copies Chrome leaves behind when it is killed | macOS only |
 | [Render leftovers](https://workingben.github.io/host-headroom/checks.html#leftovers) | Remotion render folders left in the temporary folder | macOS, Linux, containers |
 | [Agent files](https://workingben.github.io/host-headroom/checks.html#agent_files) | The size of `~/.claude`, `~/.codex` and agent scratch folders | macOS, Linux, containers |
+| [Claude Code scratch](https://workingben.github.io/host-headroom/checks.html#claude_scratch) | Claude Code's `/tmp/claude-<uid>` session folders where nothing changed in 36 hours | macOS, Linux, containers |
 
 Every check, its fix and a sample: [checks](https://workingben.github.io/host-headroom/checks.html).
 
@@ -129,13 +130,18 @@ value has a default that works with no file.
 
 `roots` are the folders scanned for worktrees and big logs: each root and every
 folder one level down is checked for a git repository. Without a config, the roots
-are whichever of `~/code`, `~/src`, `~/projects` and `~/Developer` exist; with no
-roots at all, worktrees and logs report "couldn't check" rather than all clear.
+are whichever of `~/code`, `~/src`, `~/projects` and `~/Developer` exist. With no
+roots at all (a fresh machine), worktrees and logs report "no repos": nothing exists
+to check, so they are not "couldn't check", and the note says where to set roots.
+
+`disk_floor` is the free space a new agent needs. Unset, it is 5 GB inside a
+container and otherwise 20% of the disk, at least 2 GB and at most 15 GB (15 GB
+when the disk size can't be read).
 
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
 `servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
-`leftovers`, `agent_files`, and `watch:<label>` for a watched folder. An unknown id
-is an error, so a typo cannot silently leave a check on.
+`leftovers`, `agent_files`, `claude_scratch`, and `watch:<label>` for a watched
+folder. An unknown id is an error, so a typo cannot silently leave a check on.
 
 ```toml
 roots = ["~/code"]

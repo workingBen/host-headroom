@@ -1,4 +1,4 @@
-host-headroom 1.0.4 · Mac, 8 GB · Nov 25, 9:28 PM
+host-headroom 1.0.5 · Mac, 8 GB · Nov 25, 9:28 PM
 
 ROOM FOR 3
   3 idle sessions, or 1 that runs its tests

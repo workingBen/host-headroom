@@ -46,7 +46,7 @@ CHECKS = {
     "servers": {
         "title": "Dev servers left running",
         "what": "Dev servers listening on ports 3000 to 9999 that have been up for more "
-                "than 12 hours.",
+                "than 12 hours. On Linux without ss, the listeners are read from /proc.",
         "why_it_matters": "A forgotten server keeps its memory and its port, and the next "
                           "agent starts a second one beside it.",
         "fix_kind": "Stop the server (kill, with its process id and port).",
@@ -62,12 +62,13 @@ CHECKS = {
     },
     "disk": {
         "title": "Disk space",
-        "what": "Free space on the main volume against a floor: 15 GB on a computer, "
-                "5 GB in a container.",
+        "what": "Free space on the main volume against a floor: 20% of the disk, at "
+                "least 2 GB and at most 15 GB, on a computer; 5 GB in a container.",
         "why_it_matters": "Each agent needs room for installs, builds and logs. Below the "
                           "floor, a new one is likely to fail partway through.",
         "fix_kind": "No command of its own. The verdict lists the disk fixes, biggest "
-                    "first.",
+                    "first, and when space is short the check names the biggest space "
+                    "users it measured, even ones under their own warn line.",
         "platforms": ALL,
     },
     "worktrees": {
@@ -117,6 +118,17 @@ CHECKS = {
         "fix_kind": "Delete old render folders once no render is running (rm -rf).",
         "platforms": ALL,
     },
+    "claude_scratch": {
+        "title": "Claude Code scratch",
+        "what": "Claude Code's scratch folder (/tmp/claude-<uid>, or /private/tmp on a "
+                "Mac), and the session folders in it where no file has changed in 36 "
+                "hours.",
+        "why_it_matters": "Each session keeps its scratch files there, and they are not "
+                          "cleaned up when the session ends. One Mac held 4.9 GB.",
+        "fix_kind": "Delete each stale session folder (rm -rf, one exact folder per line). "
+                    "Warns at 1 GB of stale folders.",
+        "platforms": ALL,
+    },
     "agent_files": {
         "title": "Agent files",
         "what": "The size of ~/.claude, ~/.codex and agent scratch folders.",
@@ -151,7 +163,10 @@ EXAMPLES = {
                "holding 1.2 GB\n"
                "    $ kill 7714",
     "disk": "✗ Disk space               9.6 GB free\n"
-            "    under the 15 GB floor for a new agent's installs and logs",
+            "    under the 15 GB floor for a new agent's installs and logs\n"
+            "    Biggest space users measured: Claude Code scratch 4.9 GB, "
+            "wt-search (worktree) 2.1 GB, Agent files 1.8 GB, shop_test 600 MB, "
+            "remotion-webpack-bundle-a1b2 600 MB",
     "worktrees": "! Old worktrees            2 stale · wt-old-1, wt-old-2\n"
                  "    Remove worktrees whose branch is merged and that have no changes.\n"
                  "    $ git -C /Users/alex/code/myapp worktree remove "
@@ -175,6 +190,11 @@ EXAMPLES = {
                  "remotion-webpack-bundle-c3d4 (0.3 GB)\n"
                  "    Delete old render folders once no render is running.\n"
                  "    $ rm -rf /private/var/folders/xy/abc123/T/remotion-webpack-bundle-a1b2",
+    "claude_scratch": "! Claude Code scratch      4.9 GB · 3 stale\n"
+                      "    /private/tmp/claude-501 holds 4.9 GB; 3 session folders idle "
+                      "36+ h: -Users-alex-code-shop/5f0c2a7e (3.1 GB), …\n"
+                      "    Delete session folders where no file changed in 36 hours.\n"
+                      "    $ rm -rf /private/tmp/claude-501/-Users-alex-code-shop/5f0c2a7e",
     "agent_files": "! Agent files              9.4 GB\n"
                    "    ~/.claude, ~/.codex and scratch folders hold 9.4 GB\n"
                    "    Lower Claude Code's cleanupPeriodDays setting so old sessions are "

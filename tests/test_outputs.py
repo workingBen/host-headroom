@@ -67,7 +67,7 @@ class MacProbe(Probe):
 
 
 def cfg(**extra):
-    data = {"roots": [], "disabled": ["leftovers", "agent_files", "chrome_copies"],
+    data = {"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch", "chrome_copies"],
             "disk_floor": "1B"}
     data.update(extra)
     return host_headroom._build(data)
@@ -169,7 +169,7 @@ class JsonOutput(unittest.TestCase):
         for key in ("env", "memory", "agents", "checks", "verdict", "version",
                     "checked_at"):
             self.assertIn(key, r)
-        self.assertEqual(r["version"], "1.0.4")
+        self.assertEqual(r["version"], "1.0.5")
         self.assertEqual(r["env"]["label"], "Mac, 8 GB")
         self.assertIsInstance(r["memory"]["total"], int)
         a = next(a for a in r["agents"] if a["proc"]["pid"] == 100)
@@ -180,7 +180,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_disabled_checks_are_skipped(self):
         c = cfg(disabled=["servers", "orphans", "watch:Cache", "leftovers",
-                          "agent_files", "chrome_copies"],
+                          "agent_files", "claude_scratch", "chrome_copies"],
                 watch=[{"label": "Cache", "paths": ["/nonexistent-hh/*"],
                         "warn": "1GB", "red": "2GB"}])
         ids = [x["id"] for x in readings(MacProbe(), c, cache={}, now=NOW)["checks"]]
@@ -286,7 +286,7 @@ class Brief(unittest.TestCase):
         os.makedirs(os.path.join(clone, "Google Chrome.app"))
         empty = os.path.join(root, "c", "d", "X", "com.google.Chrome.code_sign_clone")
         os.makedirs(empty)
-        c = cfg(disabled=["leftovers", "agent_files"])
+        c = cfg(disabled=["leftovers", "agent_files", "claude_scratch"])
 
         def no_walk(*a, **k):
             raise AssertionError("brief must not size anything")
@@ -328,7 +328,7 @@ class Brief(unittest.TestCase):
         self.assertFalse([c for c in probe.calls if c.startswith(("git", "psql"))])
 
     def test_brief_respects_disabled(self):
-        c = cfg(disabled=["memory", "leftovers", "agent_files", "chrome_copies"])
+        c = cfg(disabled=["memory", "leftovers", "agent_files", "claude_scratch", "chrome_copies"])
         self.assertIsNone(render_brief(brief_readings(MacProbe(**self.LOW), c,
                                                       cache={}, now=NOW)))
 
@@ -458,7 +458,7 @@ class Cli(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_version(self):
-        self.assertEqual(self.run_main(["--version"])[:2], (0, "host-headroom 1.0.4\n"))
+        self.assertEqual(self.run_main(["--version"])[:2], (0, "host-headroom 1.0.5\n"))
 
     def test_bad_config_exits_2(self):
         code, _, err = self.run_main(["--config", "/nonexistent-hh/config.toml"])
@@ -490,7 +490,7 @@ class Cli(unittest.TestCase):
         cfg_path = os.path.join(tempfile.mkdtemp(), "config.toml")
         with open(cfg_path, "w") as f:
             f.write('roots = []\ndisk_floor = "1B"\n'
-                    'disabled = ["leftovers", "agent_files", "chrome_copies"]\n')
+                    'disabled = ["leftovers", "agent_files", "claude_scratch", "chrome_copies"]\n')
         os.environ["HOST_HEADROOM_CACHE"] = path
         try:
             code, out, _ = self.run_main(["--json", "--config", cfg_path], MacProbe())

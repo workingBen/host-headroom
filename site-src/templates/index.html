@@ -69,7 +69,7 @@ $check_groups
 <text class="d-op" x="222" y="285" text-anchor="middle">&#8722;</text>
 <rect class="d-box" x="244" y="224" width="200" height="104" rx="12"/>
 <text class="d-t" x="344" y="260" text-anchor="middle">Disk floor</text>
-<text class="d-s" x="344" y="286" text-anchor="middle">15 GB on a computer</text>
+<text class="d-s" x="344" y="286" text-anchor="middle">20% of disk, 2 to 15 GB</text>
 <text class="d-s" x="344" y="307" text-anchor="middle">5 GB in a container</text>
 <text class="d-op" x="466" y="285" text-anchor="middle">&#247;</text>
 <rect class="d-box" x="488" y="224" width="212" height="104" rx="12"/>
@@ -110,8 +110,8 @@ $check_groups
 <div class="scroll"><table class="env">
 <thead><tr><th scope="col">Environment</th><th scope="col">Memory</th><th scope="col">Disk</th><th scope="col">Processes and ports</th></tr></thead>
 <tbody>
-<tr><th scope="row">macOS</th><td data-label="Memory"><code>vm_stat</code> pages and the compressor, swap from <code>sysctl vm.swapusage</code>, and the system's memory pressure level</td><td data-label="Disk">The Data volume, 15 GB floor</td><td data-label="Processes and ports"><code>ps</code> and <code>lsof</code>; also looks for leftover Chrome copies</td></tr>
-<tr><th scope="row">Linux host</th><td data-label="Memory"><code>MemAvailable</code> and swap from <code>/proc/meminfo</code>; out-of-memory kills from <code>/proc/vmstat</code></td><td data-label="Disk">The root volume, 15 GB floor</td><td data-label="Processes and ports"><code>ps</code> (or <code>/proc</code> when ps is missing) and <code>ss</code></td></tr>
+<tr><th scope="row">macOS</th><td data-label="Memory"><code>vm_stat</code> pages and the compressor, swap from <code>sysctl vm.swapusage</code>, and the system's memory pressure level</td><td data-label="Disk">The Data volume; floor 20% of it, 2 to 15 GB</td><td data-label="Processes and ports"><code>ps</code> and <code>lsof</code>; also looks for leftover Chrome copies</td></tr>
+<tr><th scope="row">Linux host</th><td data-label="Memory"><code>MemAvailable</code> and swap from <code>/proc/meminfo</code>; out-of-memory kills from <code>/proc/vmstat</code></td><td data-label="Disk">The root volume; floor 20% of it, 2 to 15 GB</td><td data-label="Processes and ports"><code>ps</code> and <code>ss</code>, or <code>/proc</code> when either is missing</td></tr>
 <tr><th scope="row">Container</th><td data-label="Memory">The cgroup limit (<code>memory.max</code>, or the v1 limit) less what is in use, plus file pages it can drop; out-of-memory kills from <code>memory.events</code></td><td data-label="Disk">The root volume, 5 GB floor</td><td data-label="Processes and ports">The same as a Linux host, inside the container</td></tr>
 </tbody></table></div>
 <p class="note">A container is recognized by <code>/.dockerenv</code>, a <code>container=</code> variable on its first process, or a cgroup memory limit.</p>

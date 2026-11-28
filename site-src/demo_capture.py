@@ -112,7 +112,7 @@ def _readings(root, probe, *, disk_free, now, cache):
     cfg = hh._build({"roots": [root],
                      # Checks that read this machine's own folders are off; the
                      # demo has nothing of theirs to show.
-                     "disabled": ["worktrees", "test_dbs", "chrome_copies", "leftovers",
+                     "disabled": ["worktrees", "test_dbs", "chrome_copies", "leftovers", "claude_scratch",
                                   "agent_files"]})
     real_free, real_total = hh.disk_free, hh._disk_total
     hh.disk_free = lambda probe, env: disk_free

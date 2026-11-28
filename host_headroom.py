@@ -61,8 +61,20 @@ class Probe:
         """Path of an executable on PATH, or None."""
         return shutil.which(name)
 
+    def statvfs(self, path):
+        """os.statvfs of a path, or None if it cannot be read."""
+        try:
+            return os.statvfs(path)
+        except (OSError, ValueError):
+            return None
+
     def cpu_count(self):
         return os.cpu_count() or 1
+
+    def claude_scratch_root(self):
+        """Claude Code's per-user scratch area: /tmp/claude-<uid> (/private/tmp on macOS)."""
+        tmp = "/private/tmp" if self.platform == "darwin" else "/tmp"
+        return "%s/claude-%d" % (tmp, os.getuid())
 
 
 # ------------------------------------------------------------------ env
@@ -73,6 +85,7 @@ class Env:
     mem_total: int       # bytes; the limit when in a container
     host_mem_total: int  # bytes
     cpus: float
+    disk_total: "int | None" = None  # bytes on the checked volume; None if unreadable
 
 
 def _int(text):
@@ -134,24 +147,37 @@ def _gb(n):
     return "%d GB" % round(gb)
 
 
+def _disk_volume(probe):
+    """The volume the disk check reads: the Data volume on macOS, else /."""
+    data = "/System/Volumes/Data"
+    return data if probe.platform == "darwin" and probe.exists(data) else "/"
+
+
+def _disk_total(probe):
+    """Total bytes of the checked volume, or None."""
+    s = probe.statvfs(_disk_volume(probe))
+    return s.f_blocks * s.f_frsize if s else None
+
+
 def detect_env(probe):
     """Work out where we are running. Never raises; falls back sensibly."""
     host_mem = _host_memory(probe)
     cpus = probe.cpu_count()
+    disk = _disk_total(probe)
     if probe.platform == "darwin":
         cpus = _int(probe.run(["sysctl", "-n", "hw.ncpu"])) or cpus
-        return Env("macos", "Mac, " + _gb(host_mem), host_mem, host_mem, cpus)
+        return Env("macos", "Mac, " + _gb(host_mem), host_mem, host_mem, cpus, disk)
 
     limit = _cgroup_limit(probe, host_mem)
     if limit is None and not _in_container_marker(probe):
-        return Env("linux", "Linux, " + _gb(host_mem), host_mem, host_mem, cpus)
+        return Env("linux", "Linux, " + _gb(host_mem), host_mem, host_mem, cpus, disk)
 
     cpus = _cgroup_cpus(probe) or cpus
     if limit is None:
         label = "Container, no memory limit (host has %s)" % _gb(host_mem)
-        return Env("container", label, host_mem, host_mem, cpus)
+        return Env("container", label, host_mem, host_mem, cpus, disk)
     label = "Container, %s limit (host has %s)" % (_gb(limit), _gb(host_mem))
-    return Env("container", label, limit, host_mem, cpus)
+    return Env("container", label, limit, host_mem, cpus, disk)
 
 
 # ------------------------------------------------------------- readings
@@ -553,6 +579,7 @@ def find_agents(procs, agent_patterns, test_patterns,
 # $HOST_HEADROOM_CONFIG or ~/.config/host-headroom/config.toml; all optional.
 #   roots = ["~/code"]    port_range = [3000, 9999]    disabled = ["chrome_copies"]
 #   idle_default = "0.8GB"  tests_default = "3GB"  disk_floor = "15GB"  mem_floor_pct = 15
+#   (disk_floor unset: 5 GB in a container, else 20% of the disk, from 2 GB up to 15 GB)
 #   test_patterns = ["pytest"]    # server_patterns likewise; both replace defaults
 #   [agents]                      # name = regex, added to the built-in agents
 #   mytool = '(^|/)mytool( |$)'
@@ -572,7 +599,8 @@ _WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
 # in report order.
 CHECK_IDS: tuple[str, ...] = (
     "memory", "stuck_tests", "suites_at_once", "servers", "orphans", "disk",
-    "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "agent_files")
+    "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "claude_scratch",
+    "agent_files")
 
 
 class ConfigError(Exception):
@@ -621,10 +649,24 @@ def parse_size(value, what="size"):
                       % (what, value))
 
 
+DISK_FLOOR_PCT = 20                 # of the volume's total size, outside containers
+DISK_FLOOR_MIN = 2 * GB
+DISK_FLOOR_MAX = 15 * GB
+CONTAINER_DISK_FLOOR = 5 * GB
+
+
 def disk_floor_for(cfg, env):
+    """Free space a new agent needs: config disk_floor if set; 5 GB in a container;
+    else 20% of the disk, at least 2 GB and at most 15 GB (15 GB if the size is
+    unknown). A fixed 15 GB was most of a small VM's disk (wild run, 10 GB disk)."""
     if cfg.disk_floor is not None:
         return cfg.disk_floor
-    return (5 if env.kind == "container" else 15) * GB
+    if env.kind == "container":
+        return CONTAINER_DISK_FLOOR
+    total = getattr(env, "disk_total", None)
+    if not total:
+        return DISK_FLOOR_MAX
+    return min(DISK_FLOOR_MAX, max(DISK_FLOOR_MIN, total * DISK_FLOOR_PCT // 100))
 
 
 # -- the TOML subset parser
@@ -902,6 +944,9 @@ class Check:
     # pid -> bytes freed by stopping it; lets the verdict count a process two
     # checks both name (a stuck run that is also an extra suite) only once.
     frees_pids: dict = dataclasses.field(default_factory=dict)
+    # (label, bytes) of space users this check measured, warn line or not; the
+    # disk check lists the biggest when space is short. Not part of --json.
+    sizes: list = dataclasses.field(default_factory=list)
 
 
 def _gb1(n):
@@ -1012,8 +1057,63 @@ def _server_root(p, by_pid, cfg):
     return found
 
 
+_SOCKET_LINK = re.compile(r"^socket:\[(\d+)\]$")
+
+
+def read_listeners_from_proc(root="/proc"):
+    """{pid: {ports}} of TCP listeners, read from a /proc tree (Linux without `ss`).
+
+    Listening sockets (state 0A) come from net/tcp and net/tcp6; each socket's
+    inode is matched to a process through its /proc/<pid>/fd/* links. A process
+    whose fds can't be read (another user's, or gone mid-read) is skipped. None
+    only when /proc itself can't be read.
+    """
+    inodes, readable = {}, False
+    for name in ("tcp", "tcp6"):
+        try:
+            with open(os.path.join(root, "net", name), errors="replace") as f:
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        readable = True
+        for line in lines:
+            cols = line.split()
+            if len(cols) < 10 or cols[3] != "0A":
+                continue
+            try:
+                port = int(cols[1].rpartition(":")[2], 16)
+                inode = int(cols[9])
+            except ValueError:
+                continue
+            if inode:
+                inodes[inode] = port
+    if not readable:
+        return None
+    try:
+        names = os.listdir(root) if inodes else []
+    except OSError:
+        return None
+    found = {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        fd_dir = os.path.join(root, name, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                m = _SOCKET_LINK.match(os.readlink(os.path.join(fd_dir, fd)))
+            except OSError:
+                continue
+            if m and int(m.group(1)) in inodes:
+                found.setdefault(int(name), set()).add(inodes[int(m.group(1))])
+    return found
+
+
 def _listeners(probe):
-    """{pid: [ports]} of TCP listeners, or None when lsof/ss cannot be read."""
+    """{pid: [ports]} of TCP listeners, or None when lsof/ss (or /proc) cannot be read."""
     found = {}
     if probe.platform == "darwin":
         out = probe.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"])
@@ -1029,8 +1129,8 @@ def _listeners(probe):
                     found.setdefault(pid, set()).add(int(port))
     else:
         out = probe.run(["ss", "-ltnpH"])
-        if out is None:
-            return None
+        if out is None:               # no ss (slim images): read /proc instead
+            return read_listeners_from_proc(probe.proc_root)
         for line in out.splitlines():
             cols = line.split()
             if len(cols) < 4 or not cols[3].rpartition(":")[2].isdigit():
@@ -1041,7 +1141,7 @@ def _listeners(probe):
 
 
 def check_servers(probe, procs, cfg):
-    tool = "lsof" if probe.platform == "darwin" else "ss"
+    tool = "lsof" if probe.platform == "darwin" else "ss or /proc/net/tcp"
     listeners = _listeners(probe)
     if listeners is None:
         return _unknown("servers", "Dev servers left running", tool)
@@ -1227,13 +1327,8 @@ def _mine(path):
 
 def disk_free(probe, env):
     """Free bytes on the machine's main volume, or None."""
-    data = "/System/Volumes/Data"
-    path = data if probe.platform == "darwin" and probe.exists(data) else "/"
-    try:
-        s = os.statvfs(path)
-    except OSError:
-        return None
-    return s.f_bavail * s.f_frsize
+    s = probe.statvfs(_disk_volume(probe))
+    return s.f_bavail * s.f_frsize if s else None
 
 
 def check_disk(probe, env, cfg):
@@ -1440,15 +1535,20 @@ def check_worktrees(probe, cfg, procs, wts=None):
 
 
 def _no_roots(cid, name):
-    return Check(cid, name, "disk", "unknown", "not checked",
-                 "no folders to scan; set roots in ~/.config/host-headroom/config.toml")
+    """No roots: none of the default folders exist (a fresh VM) or roots = [].
+    Nothing exists to check, which is not a failed probe, so this is ok; the
+    why says how to point it at repos that live elsewhere."""
+    return Check(cid, name, "disk", "ok", "no repos",
+                 "no repo folders to scan (by default, whichever of %s exist); if "
+                 "your repos live elsewhere, set roots in ~/.config/host-headroom/config.toml"
+                 % ", ".join(DEFAULT_ROOTS))
 
 
 def check_logs(cfg):
     if not cfg.roots:
         return _no_roots("logs", "Big logs")
     limit = cfg.thresholds["log_bytes"]
-    seen, big = set(), []
+    seen, big, sizes = set(), [], []
     for root in cfg.roots:
         root = glob.escape(os.path.expanduser(root))
         for pat in ("log/*.log", "*/log/*.log", "*/*/log/*.log"):
@@ -1461,15 +1561,17 @@ def check_logs(cfg):
                     size = os.stat(f).st_size
                 except OSError:
                     continue
+                sizes.append((f, size))
                 if size > limit:
                     big.append((f, size))
     if not big:
-        return Check("logs", "Big logs", "disk", "ok", "none", "no log is over %d MB" % (limit // MB))
+        return Check("logs", "Big logs", "disk", "ok", "none", "no log is over %d MB" % (limit // MB),
+                     sizes=sizes)
     return Check("logs", "Big logs", "disk", "warn", "%d over %d MB" % (len(big), limit // MB),
                  ", ".join("%s (%s GB)" % (f, "%.2f" % (s / GB)) for f, s in big),
                  "Empty the log files you don't need; they grow without limit.",
                  "\n".join(": > " + shlex.quote(f) for f, _ in big),
-                 sum(s for _, s in big), "disk")
+                 sum(s for _, s in big), "disk", sizes=sizes)
 
 
 _UNSET = object()
@@ -1552,6 +1654,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
     dbs = [(nm, sizes.get(nm, 0)) for nm in names]
     dbs.sort(key=lambda t: (-t[1], t[0]))
     n, total = len(dbs), sum(sz for _, sz in dbs)
+    measured = [(nm, sz) for nm, sz in dbs if nm in sizes]
     value = "%d · %s GB" % (n, _gb1(total)) if sized or not names else "%d · size unknown" % n
     unsized = " (sizes couldn't be read)" if names and not sized else ""
     has_wt = any(_WT_DB.match(name) for name, _ in dbs)
@@ -1571,7 +1674,7 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         return Check("test_dbs", "Test databases", "disk", status, value, why,
                      "Drop the databases whose worktree is gone.",
                      "\n".join("dropdb --if-exists " + shlex.quote(nm) for nm, _ in gone),
-                     sum(sz for _, sz in gone), "disk")
+                     sum(sz for _, sz in gone), "disk", sizes=measured)
     why = ("%d test databases is a lot; drop the ones no worktree uses" % n
            if n > 20 else "%d test databases" % n)
     if dbs:
@@ -1580,7 +1683,8 @@ def check_test_dbs(probe, cfg, wts=_UNSET):
         why += " (couldn't list worktrees, so none are called leftover)"
     elif unjudged:
         why += " (%d worktree databases not judged: their repo isn't under roots)" % len(unjudged)
-    return Check("test_dbs", "Test databases", "disk", status, value, why + unsized)
+    return Check("test_dbs", "Test databases", "disk", status, value, why + unsized,
+                 sizes=measured)
 
 
 def _glob_mine(pattern):
@@ -1625,14 +1729,15 @@ def check_chrome_copies(probe, pattern=None, sized=True):
                      "no leftover Chrome copies")
     status = "red" if total > GB else "warn" if total > 300 * MB else "ok"
     why = "Chrome left %s of itself" % _copies(len(paths)) + (" (some folders couldn't be read)" if partial else "")
+    sizes = [("Chrome leftover copies", total)]
     if status == "ok":
         if partial:
             status = "unknown"
         return Check("chrome_copies", "Chrome leftover copies", "disk", status,
-                     "%s GB" % _gb1(total), why)
+                     "%s GB" % _gb1(total), why, sizes=sizes)
     return Check("chrome_copies", "Chrome leftover copies", "disk", status,
                  "%s GB" % _gb1(total), why, _CHROME_FIX,
-                 "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk")
+                 "\n".join("rm -rf " + _dq(p) for p in paths), total, "disk", sizes=sizes)
 
 
 def _tmpdir():
@@ -1675,21 +1780,125 @@ def check_leftovers(probe):
                  "Delete old render folders once no render is running." if status != "ok" else "",
                  "\n".join("rm -rf " + shlex.quote(p) for p in paths)
                  if status in ("warn", "red") else "",
-                 total if status in ("warn", "red") else 0, "disk")
+                 total if status in ("warn", "red") else 0, "disk",
+                 sizes=[(os.path.basename(p), n) for n, p in sized])
 
 
-def check_agent_files():
+SCRATCH_STALE_SECS = 36 * 3600
+SCRATCH_WARN_BYTES = GB
+
+
+def _scan_tree(path):
+    """(bytes, newest mtime, partial) for a folder; never follows symlinks.
+
+    The newest mtime counts folders as well as files, so a file just made or
+    deleted counts as a change. An entry that vanishes mid-walk is skipped,
+    not an error: scratch folders churn while a session runs.
+    """
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return 0, 0.0, False
+    except OSError:
+        return 0, 0.0, True
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_size, st.st_mtime, False
+    total, newest, partial, stack = 0, st.st_mtime, False, [path]
+    while stack:
+        top = stack.pop()
+        try:
+            with os.scandir(top) as it:
+                entries = list(it)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            partial = True
+            continue
+        for e in entries:
+            try:
+                st = e.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                partial = True
+                continue
+            newest = max(newest, st.st_mtime)
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(e.path)
+            else:
+                total += st.st_size
+    return total, newest, partial
+
+
+def check_claude_scratch(probe, root=None, now=None):
+    """Claude Code scratch (root/<project>/<session>/): its size, and the
+    session folders where nothing changed in 36 h, each with its own rm."""
+    root = root or probe.claude_scratch_root()
+    now = time.time() if now is None else now
+    name = "Claude Code scratch"
+    if not os.path.isdir(root) or os.path.islink(root):
+        return Check("claude_scratch", name, "disk", "ok", "none",
+                     "no Claude Code scratch folder at %s" % root)
+    total, partial, stale = 0, False, []
+    try:
+        projects = sorted(os.scandir(root), key=lambda e: e.name)
+    except OSError:
+        return _unknown("claude_scratch", name, "Claude Code scratch (%s)" % root, "disk")
+    for proj in projects:
+        try:
+            is_dir = proj.is_dir(follow_symlinks=False)
+            sessions = sorted(os.scandir(proj.path), key=lambda e: e.name) if is_dir else []
+        except OSError:
+            partial = True
+            continue
+        if not is_dir:
+            n, _, part = _scan_tree(proj.path)
+            total, partial = total + n, partial or part
+            continue
+        for sess in sessions:
+            n, newest, part = _scan_tree(sess.path)
+            total, partial = total + n, partial or part
+            # A folder that couldn't be fully read is never called stale.
+            if (not part and sess.is_dir(follow_symlinks=False)
+                    and now - newest >= SCRATCH_STALE_SECS):
+                stale.append((n, sess.path))
+    stale.sort(key=lambda t: (-t[0], t[1]))
+    stale_total = sum(n for n, _ in stale)
+    note = " (some folders couldn't be read)" if partial else ""
+    why = "%s holds %s GB%s" % (root, _gb1(total), note)
+    if stale:
+        why += "; %d session folder%s idle 36+ h: " % (len(stale), "" if len(stale) == 1 else "s")
+        why += ", ".join("%s (%s GB)" % (os.path.relpath(p, root), _gb1(n)) for n, p in stale[:5])
+        if len(stale) > 5:
+            why += ", +%d more" % (len(stale) - 5)
+    status = "warn" if stale_total >= SCRATCH_WARN_BYTES else "ok"
+    if partial and status == "ok":
+        status = "unknown"
+    value = "%s GB" % _gb1(total) + (" · %d stale" % len(stale) if stale else "")
+    sizes = [(name, total)]
+    if status != "warn":
+        return Check("claude_scratch", name, "disk", status, value, why, sizes=sizes)
+    return Check("claude_scratch", name, "disk", status, value, why,
+                 "Delete session folders where no file changed in 36 hours.",
+                 "\n".join("rm -rf " + shlex.quote(p) for _, p in stale),
+                 stale_total, "disk", sizes=sizes)
+
+
+def check_agent_files(scratch_root=None):
+    """scratch_root: Claude Code's scratch area, which has its own check."""
     home, tmp = os.path.expanduser("~"), _tmpdir()
     paths = [os.path.join(home, ".claude"), os.path.join(home, ".codex")]
     paths += glob.glob(os.path.join(glob.escape(tmp), "claude-*"))
-    total, note, partial = _sized([p for p in paths if os.path.exists(p)])
+    skip = os.path.realpath(scratch_root) if scratch_root else None
+    paths = [p for p in paths if os.path.exists(p) and os.path.realpath(p) != skip]
+    total, note, partial = _sized(paths)
     status = "warn" if total > 8 * GB else "ok"
     if partial and status == "ok":
         status = "unknown"
     return Check("agent_files", "Agent files", "disk", status, "%s GB" % _gb1(total),
                  "~/.claude, ~/.codex and scratch folders hold %s GB%s" % (_gb1(total), note),
                  "Lower Claude Code's cleanupPeriodDays setting so old sessions are removed sooner."
-                 if status == "warn" else "")
+                 if status == "warn" else "", sizes=[("Agent files", total)])
 
 
 def check_watches(cfg):
@@ -1706,8 +1915,30 @@ def check_watches(cfg):
         flagged = status in ("warn", "red")
         checks.append(Check("watch:" + w.label, w.label, "disk", status, "%s GB" % _gb1(total),
                             why, w.fix if flagged else "", w.cmd if flagged else "",
-                            total if flagged else 0, "disk" if flagged else ""))
+                            total if flagged else 0, "disk" if flagged else "",
+                            sizes=[(w.label, total)]))
     return checks
+
+
+TOP_SPACE_USERS = 5
+
+
+def explain_disk(checks, worktrees):
+    """When disk is red or warn, add one line to the disk check naming the
+    biggest space users this run already measured, under their own warn lines
+    or not. Reuses sizes only: a worktree nobody sized is left out, not walked."""
+    disk = next((c for c in checks if c.id == "disk"), None)
+    if disk is None or disk.status not in ("red", "warn"):
+        return
+    users = [(n, label) for c in checks for label, n in c.sizes if n > 0]
+    users += [(w._sizes["size"], "%s (worktree)" % os.path.basename(w.path))
+              for w in worktrees if w._sizes.get("size")]
+    if not users:
+        return
+    users.sort(key=lambda t: (-t[0], t[1]))
+    line = "Biggest space users measured: " + ", ".join(
+        "%s %s" % (label, _gb(n)) for n, label in users[:TOP_SPACE_USERS])
+    disk.fix = (disk.fix + "\n" + line) if disk.fix else line
 
 
 # --------------------------------------------------------------- verdict
@@ -1898,7 +2129,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 CACHE_FRESH_SECS = 30 * 60
 
 
@@ -1937,19 +2168,10 @@ def write_cache(path, r, now=None):
         pass
 
 
-def _disk_total(probe):
-    data = "/System/Volumes/Data"
-    path = data if probe.platform == "darwin" and probe.exists(data) else "/"
-    try:
-        s = os.statvfs(path)
-    except OSError:
-        return None
-    return s.f_blocks * s.f_frsize
-
-
 def _check_dict(c):
     d = dataclasses.asdict(c)
     d["frees_pids"] = {str(k): v for k, v in c.frees_pids.items()}
+    del d["sizes"]
     return d
 
 
@@ -2024,7 +2246,8 @@ def readings(probe, cfg, cache=None, now=None):
          else check_test_dbs(probe, cfg)),
         ("chrome_copies", lambda: check_chrome_copies(probe)),
         ("leftovers", lambda: check_leftovers(probe)),
-        ("agent_files", check_agent_files),
+        ("claude_scratch", lambda: check_claude_scratch(probe)),
+        ("agent_files", lambda: check_agent_files(probe.claude_scratch_root())),
     ]
     if not procs:                # ps always lists itself: [] means ps failed
         for i, (cid, _) in enumerate(makers):
@@ -2034,6 +2257,7 @@ def readings(probe, cfg, cache=None, now=None):
     checks += [c for c in check_watches(cfg) if _on(cfg, c.id)]
     free = disk_free(probe, env)
     v = compute_verdict(env, mem, free, agents, wts or [], checks, cfg, cache)
+    explain_disk(checks, wts or [])     # after the verdict, which sizes the worktrees
     m, d = _freed(v.needs)
     verdict = dataclasses.asdict(v)
     verdict.update(needs=[c.id for c in v.needs], freed=m + d)
@@ -2045,7 +2269,7 @@ def readings(probe, cfg, cache=None, now=None):
             ". Couldn't check: " + ", ".join(v.unknown) if v.unknown else "")
     return {"version": VERSION, "checked_at": _stamp(now),
             "env": dataclasses.asdict(env), "memory": dataclasses.asdict(mem),
-            "disk": {"free": free, "total": _disk_total(probe)},
+            "disk": {"free": free, "total": env.disk_total},
             "agents": [_agent_dict(a) for a in agents],
             "worktrees": [_worktree_dict(w) for w in wts or []],
             "largest_test_run": max([t.memory for t in test_runs(procs, cfg.test_patterns)],
@@ -2081,7 +2305,8 @@ _FIX_PHRASE = {"chrome_copies": "delete the leftover Chrome copies",
                "servers": "stop the old dev servers",
                "orphans": "stop the orphaned processes",
                "worktrees": "remove the stale worktrees", "logs": "empty the big logs",
-               "leftovers": "delete the render leftovers"}
+               "leftovers": "delete the render leftovers",
+               "claude_scratch": "delete the stale Claude Code scratch folders"}
 
 
 def _when(r):
