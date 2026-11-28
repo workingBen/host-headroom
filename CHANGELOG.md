@@ -1,5 +1,10 @@
 # Changelog
 
+## Plugin 1.0.6 (command unchanged at 1.0.5)
+
+- The Claude Code plugin ships its own copy of the command (`plugin/bin/host-headroom`), so it works right after `/plugin install` with no pipx step. The session-start hook and the skill use an installed `host-headroom` when there is one, and the bundled copy otherwise. Before, the plugin did nothing until the command was installed separately.
+- README: removed the leftover "until the repository is public" install note.
+
 ## 1.0.5
 
 - On Linux without `ss` (slim images often lack it, and `lsof` too), the dev-server check reads `/proc/net/tcp` and `/proc/net/tcp6` and matches listening sockets to processes through `/proc/<pid>/fd`. It says "couldn't check" only when `/proc` itself can't be read.
