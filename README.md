@@ -31,8 +31,6 @@ pipx install git+https://github.com/workingBen/host-headroom
 host-headroom
 ```
 
-Until the repository is public, clone it and run `pipx install .` from the clone.
-
 No pipx? It is one file with no dependencies (Python 3.9 or newer):
 
 ```
@@ -97,8 +95,9 @@ there is no plain "room" while a test run is stuck, several full suites run at o
 
 It adds a "check the machine" skill and a session-start hook that runs
 `host-headroom --brief`: silent unless something is red, and then one warning line
-when the session opens. The plugin calls the `host-headroom` command, so install that
-too.
+when the session opens. The plugin ships its own copy of the command, so it works
+with nothing else installed; if you also install `host-headroom` with pipx, the plugin
+uses that one.
 
 ## Worktrunk add-on
 

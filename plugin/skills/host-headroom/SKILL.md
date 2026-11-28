@@ -9,11 +9,13 @@ Answers one question: is there room for another AI coding agent on this machine?
 
 ## How to run it
 
+This plugin ships its own copy of the command, so nothing else needs installing. If `command -v host-headroom` finds an installed copy, use `host-headroom`; otherwise use `python3 "${CLAUDE_PLUGIN_ROOT}/bin/host-headroom"` with the same options below (it needs Python 3.9 or newer).
+
 - For the text answer, run `host-headroom`.
 - For a shareable page, run `host-headroom --html <file>`. Open or publish the page only when the user asks, because it lists process names and paths.
 - For machine-readable output, run `host-headroom --json`.
 
-If `host-headroom` is not found, tell the user to install it with `pipx install git+https://github.com/workingBen/host-headroom`.
+If `python3` is missing, tell the user to install Python 3.9 or newer. To use the command outside Claude Code, they can install it with `pipx install git+https://github.com/workingBen/host-headroom`.
 
 ## Reporting
 
@@ -27,7 +29,7 @@ Lead with the verdict, then the one or two findings that drive it. State every f
 {"matcher": "Bash", "hooks": [{"type": "command", "command": "host-headroom guard chrome"}]}
 ```
 
-Do not edit their settings for them; show the snippet and let them add it.
+If `host-headroom` is not installed, put `python3 <path>` in the snippet instead, with `<path>` the full path of this plugin's `bin/host-headroom`. Do not edit their settings for them; show the snippet and let them add it.
 
 ## Worktrunk
 
