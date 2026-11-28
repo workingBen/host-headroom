@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/macOS_%C2%B7_Linux_%C2%B7_containers-6e6e73" alt="macOS, Linux, containers">
   <img src="https://img.shields.io/badge/license-MIT-6e6e73" alt="MIT license">
   <a href="https://github.com/workingBen/host-headroom/actions/workflows/ci.yml"><img src="https://github.com/workingBen/host-headroom/actions/workflows/ci.yml/badge.svg?event=workflow_dispatch" alt="Tests, run on request"></a>
-  <!-- wild-badge:start --><img src="https://img.shields.io/badge/in_the_wild-46%2F50_named_%C2%B7_0_false_cleans-0071e3" alt="In the wild: 46 of 50 planted problems named, 0 false all-clears"><!-- wild-badge:end -->
+  <!-- wild-badge:start --><img src="https://img.shields.io/badge/in_the_wild-72%2F77_named_%C2%B7_0_false_cleans-0071e3" alt="In the wild: 72 of 77 planted problems named, 0 false all-clears"><!-- wild-badge:end -->
 </p>
 
 <h3 align="center">One read-only command that tells you whether another AI coding agent fits on this machine, names exactly why, and prints the fix.</h3>
@@ -165,10 +165,13 @@ Real problems planted on real machines, then graded: did host-headroom name each
 one, and did it ever say all clear when it should not have? Misses are listed.
 
 <!-- results:start -->
-**46 of 50** planted problems named across 5 full runs, **0** false all-clears. Export of 2026-11-25.
+**72 of 77** planted problems named across 8 full runs, **0** false all-clears. Export of 2026-11-27.
 
 | Machine | Run | Kind | Result | Named | Misses |
 |---|---|---|---|---|---|
+| daytona (Linux host) | 1 (Nov 27) | full | FAIL | 8 of 9 | Dev server left running: missed |
+| daytona (Linux host) | 2 (Nov 27) | full | PASS | 9 of 9 | none |
+| daytona (Linux host) | 3 (Nov 27) | full | PASS | 9 of 9 | none |
 | mac8 (macOS) | 1 (Nov 25) | full | FAIL | 8 of 10 | Remotion render bundle: flagged, not named; Leftover test database: known gap |
 | mac8 (macOS) | 2 (Nov 25) | full | FAIL | 9 of 10 | Leftover test database: missed |
 | mac8 (macOS) | 3 (Nov 25) | partial | PASS | 1 of 1 | none |
@@ -176,7 +179,7 @@ one, and did it ever say all clear when it should not have? Misses are listed.
 | mac8 (macOS) | 5 (Nov 25) | full | PASS | 10 of 10 | none |
 | mac8 (macOS) | 6 (Nov 25) | full | PASS | 10 of 10 | none |
 
-No runs yet on: Linux host, Container.
+No runs yet on: Container.
 
 Every run, plant by plant: [results](https://workingben.github.io/host-headroom/results.html).
 <!-- results:end -->
