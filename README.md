@@ -22,6 +22,8 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/hero-dark.gif"><img src="docs/assets/shots/hero.gif" width="100%" alt="Side by side, host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 1.2 GB: a test run stuck for 3 days, a 14.6 GB log and a dev server left running. Each printed fix is copied, run, and checked again: kill 4242 frees 1.2 GB of memory (ROOM FOR 1), emptying the log frees 14.6 GB of disk (ROOM FOR 2), and kill 5150 frees 0.6 GB of memory (ROOM FOR 3)."></picture></p>
 <p align="center"><sub><b>Same answer, two views:</b> <code>host-headroom</code> in the terminal and <code>host-headroom --html</code> in the browser. <b>Three printed fixes, one at a time:</b> stop a stuck test run (+1.2 GB memory, room for 1), empty a 14.6 GB log (+14.6 GB disk, room for 2), stop a forgotten dev server (+0.6 GB memory, room for 3). Sample output on a demo Mac.</sub></p>
 
+<p align="center"><b><a href="https://youtu.be/hDuvSGx0rGE">Watch the 2-minute walkthrough on YouTube</a></b></p>
+
 ## Quick start
 
 ```
