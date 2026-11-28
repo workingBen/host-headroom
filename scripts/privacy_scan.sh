@@ -9,7 +9,9 @@
 # else ~/.config/host-headroom-dev/private-terms. That list is private and never
 # lives in the repo. The scan prints locations only, never the matched text.
 # Generic leaks: home-directory paths other than the documented examples, and
-# email addresses other than noreply ones.
+# email addresses other than noreply@anthropic.com, noreply@github.com (the
+# committer on GitHub web merges), *@users.noreply.github.com and reserved
+# example domains.
 # Binary files are scanned as bytes (NUL bytes become newlines).
 # Exit: 0 clean, 1 hits, 2 cannot run or a step failed (never a silent pass).
 set -u
@@ -38,7 +40,11 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 # Reads lines; prints "<label>:<line>" per hit (never the text) and a final count.
 AWK_PROG='
 function lower(s) { return tolower(s) }
-function generic(l,   rest, tok, hit) {
+# Image and video bytes: compressed data turns up short email-shaped runs by chance,
+# so the email rule is skipped for them. The /Users/ path rule and the private terms
+# still apply (paths do leak into PNG and MP4 metadata).
+function media(f) { return tolower(f) ~ /\.(gif|png|jpe?g|mp4)$/ }
+function generic(l, ismedia,   rest, tok, hit) {
   hit = 0
   rest = l
   while (match(rest, /\/(users|home)\/[a-z][a-z0-9_.-]*/)) {
@@ -47,20 +53,21 @@ function generic(l,   rest, tok, hit) {
     if (tok != "/users/alex" && tok != "/home/alex") hit = 1
     rest = substr(rest, RSTART + RLENGTH)
   }
+  if (ismedia) return hit
   rest = l
   while (match(rest, /[a-z0-9._%+-]+@[a-z0-9-][a-z0-9.-]*\.[a-z][a-z]+/)) {
     tok = substr(rest, RSTART, RLENGTH)
-    if (tok != "noreply@anthropic.com" && tok !~ /@users\.noreply\.github\.com$/ &&
+    if (tok != "noreply@anthropic.com" && tok != "noreply@github.com" && tok !~ /@users\.noreply\.github\.com$/ &&
         tok !~ /@([a-z0-9-]+\.)*example\.(com|org|net)$/) hit = 1
     rest = substr(rest, RSTART + RLENGTH)
   }
   return hit
 }
-function check(l, label,   low, i) {
+function check(l, label, ismedia,   low, i) {
   low = lower(l)
   for (i = 1; i <= nterms; i++)
     if (index(low, terms[i])) { print label; hits++; return }
-  if (generic(low)) { print label; hits++ }
+  if (generic(low, ismedia)) { print label; hits++ }
 }
 BEGIN {
   nterms = 0
@@ -73,7 +80,7 @@ BEGIN {
     close(tf)
   }
 }
-mode == "tree" { check($0, "tree " name ":" FNR); next }
+mode == "tree" { check($0, "tree " name ":" FNR, media(name)); next }
 mode == "history" {
   if ($0 ~ /^@@COMMIT /) { sha = substr($0, 10, 7); file = ""; indiff = 0; ln = 0; next }
   if (!indiff && $0 ~ /^diff --git /) { indiff = 1; next }
@@ -91,11 +98,11 @@ mode == "history" {
   }
   c = substr($0, 1, 1)
   if (c == "+" || c == "-" || c == " ") {
-    if (c != " ") check(substr($0, 2), "history " sha " " (file == "" ? ofile : file) ":" ln (c == "-" ? " (removed line)" : ""))
+    if (c != " ") check(substr($0, 2), "history " sha " " (file == "" ? ofile : file) ":" ln (c == "-" ? " (removed line)" : ""), media(file == "" ? ofile : file))
     if (c != "-") ln++
   } else if (c != "\\") {
     # a NUL-split continuation of a binary line: still content, check it
-    check($0, "history " sha " " (file == "" ? ofile : file) ":" ln)
+    check($0, "history " sha " " (file == "" ? ofile : file) ":" ln, media(file == "" ? ofile : file))
   }
 }
 END { exit (hits > 0 ? 1 : 0) }

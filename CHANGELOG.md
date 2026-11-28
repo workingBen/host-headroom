@@ -7,6 +7,10 @@
 - New `claude_scratch` check: sizes Claude Code's scratch area (`/tmp/claude-<uid>`, or `/private/tmp/claude-<uid>` on macOS) and names each session folder where no file has changed in 36 hours, with an `rm -rf` for that exact folder. It warns when those folders total 1 GB or more. Agent files no longer counts that folder too.
 - When disk space is red or warn, the disk check lists the five biggest space users this run already measured (watched folders, Claude Code scratch, agent files, render folders, test databases, logs, worktrees), even when each is under its own warn line.
 - The default disk floor scales with the disk: 20% of the checked volume, at least 2 GB and at most 15 GB (15 GB if the size can't be read). Containers keep 5 GB, and a `disk_floor` in the config still wins. A fixed 15 GB was most of a 10 GB VM's disk.
+- "Room if you free X GB" now says how many agents fit once you do ("3 more agents fit after: ..."); it always said 1 before. `--json` has the number as a new key, `verdict.fits_after` (0 unless the verdict is "room if"). The text output's first line shows the full version (1.0.5), the same as the dashboard.
+- The HTML dashboard (`--html`) has a new header with the host-headroom mark, colors its main numbers and verdict by state, adds line icons to problems, OK checks and Copy buttons, drops the colored rules above the memory, swap and disk tiles, and makes the tile and section labels darker and heavier.
+- An unknown check id in the config's `disabled` list is now an error (it used to be ignored silently, so a typo left the check on).
+- New README, with an animated sample of the verdict before and after a fix, and a docs site (`docs/`) built from `site-src/`.
 
 ## 1.0.4
 

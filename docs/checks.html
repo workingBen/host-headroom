@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checks - host-headroom</title>
+<meta name="description" content="Every check host-headroom runs, what it looks at, and the fix it prints.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Checks - host-headroom">
+<meta property="og:description" content="Every check host-headroom runs, what it looks at, and the fix it prints.">
+<meta property="og:image" content="https://workingben.github.io/host-headroom/assets/social-card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#top">Skip to content</a>
+<div class="band">
+<nav aria-label="Main"><div class="wrap">
+<a class="brand" href="index.html"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M6 7 H58" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path class="up" d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" height="10" rx="4" fill="none" stroke="currentColor" stroke-width="3.5"/></svg>host-headroom</a>
+<div class="links">
+<a class="wide" href="index.html#how">How it works</a>
+<a href="checks.html" aria-current="page">Checks</a>
+<a href="results.html">Results</a>
+<a class="wide" href="https://github.com/workingBen/host-headroom"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>GitHub</a>
+</div>
+</div></nav>
+<header class="page-head" id="top"><div class="wrap narrow">
+<p class="eyebrow">Reference</p>
+<h1>Every check</h1>
+<p class="lede">Twelve checks, in the order the report lists them. Each one says what it looks at, why it matters, and the fix it prints. Nothing runs the fix for you.</p>
+</div></header>
+</div>
+<main id="main">
+<div class="toc-wrap"><div class="wrap narrow">
+<ul class="toc">
+<li><a href="#memory">Memory</a></li>
+<li><a href="#stuck_tests">Stuck test runs</a></li>
+<li><a href="#suites_at_once">Test suites at once</a></li>
+<li><a href="#servers">Dev servers left running</a></li>
+<li><a href="#orphans">Orphaned processes</a></li>
+<li><a href="#disk">Disk space</a></li>
+<li><a href="#worktrees">Old worktrees</a></li>
+<li><a href="#logs">Big logs</a></li>
+<li><a href="#test_dbs">Test databases</a></li>
+<li><a href="#chrome_copies">Chrome leftover copies</a></li>
+<li><a href="#leftovers">Render leftovers</a></li>
+<li><a href="#claude_scratch">Claude Code scratch</a></li>
+<li><a href="#agent_files">Agent files</a></li>
+</ul>
+</div></div>
+
+<section class="check" id="memory"><div class="wrap narrow">
+<h2>Memory <code>memory</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>How much memory is really available, the swap in use and, on a Mac, the memory pressure level and how much the compressor is holding.</dd></div>
+<div><dt>Why it matters</dt><dd>A new agent that does not fit pushes the machine into swap, and then every session slows down at once.</dd></div>
+<div><dt>The fix</dt><dd>No command of its own. The verdict lists the other fixes that free memory, biggest first.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ✗ Memory                   0.9 GB free of 8 GB
+      11% of memory is available; a new agent could push the machine into swap</code></pre></div>
+</div></section>
+
+<section class="check" id="stuck_tests"><div class="wrap narrow">
+<h2>Stuck test runs <code>stuck_tests</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Test runs (rails test, bin/ci, pytest and the like) that have been going for more than two hours.</dd></div>
+<div><dt>Why it matters</dt><dd>A hung suite holds gigabytes of memory and never lets go. It is a hard stop: there is no plain “room” while one runs.</dd></div>
+<div><dt>The fix</dt><dd>Stop the stuck run (kill, with its process id).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ✗ Stuck test runs          1 stuck
+      a test run has been going over 2h, so it is probably hung
+      Stop `bin/rails test` (pid 48211) in /Users/alex/code/shop, running 3h, holding 2.1 GB
+      $ kill 48211</code></pre></div>
+</div></section>
+
+<section class="check" id="suites_at_once"><div class="wrap narrow">
+<h2>Test suites at once <code>suites_at_once</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>More than one full test suite running at the same time on a machine with 16 GB of memory or less.</dd></div>
+<div><dt>Why it matters</dt><dd>Two full suites on a small machine is the most common way to run out of memory. It is a hard stop.</dd></div>
+<div><dt>The fix</dt><dd>Run one suite at a time: stop all but the biggest (kill).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ✗ Test suites at once      2 running
+      2 full suites at once on a 8 GB machine
+      Run one suite at a time; stop `bin/ci` (pid 51007)
+      $ kill 51007</code></pre></div>
+</div></section>
+
+<section class="check" id="servers"><div class="wrap narrow">
+<h2>Dev servers left running <code>servers</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Dev servers listening on ports 3000 to 9999 that have been up for more than 12 hours. On Linux without ss, the listeners are read from /proc.</dd></div>
+<div><dt>Why it matters</dt><dd>A forgotten server keeps its memory and its port, and the next agent starts a second one beside it.</dd></div>
+<div><dt>The fix</dt><dd>Stop the server (kill, with its process id and port).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Dev servers left running 1 listening
+      a server has been up over 12h, likely forgotten
+      Stop `bin/rails server -p 3001` (pid 3920) in /Users/alex/code/shop on port 3001, up 30h, holding 0.4 GB
+      $ kill 3920</code></pre></div>
+</div></section>
+
+<section class="check" id="orphans"><div class="wrap narrow">
+<h2>Orphaned processes <code>orphans</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Test runs and servers still running after the agent that started them has exited.</dd></div>
+<div><dt>Why it matters</dt><dd>Nobody is watching them, so nothing will ever stop them.</dd></div>
+<div><dt>The fix</dt><dd>Stop the leftover process (kill).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Orphaned processes       1 left behind
+      work was left running after its agent exited
+      Stop test run `bin/rails test` (pid 7714), its agent is gone, holding 1.2 GB
+      $ kill 7714</code></pre></div>
+</div></section>
+
+<section class="check" id="disk"><div class="wrap narrow">
+<h2>Disk space <code>disk</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Free space on the main volume against a floor: 20% of the disk, at least 2 GB and at most 15 GB, on a computer; 5 GB in a container.</dd></div>
+<div><dt>Why it matters</dt><dd>Each agent needs room for installs, builds and logs. Below the floor, a new one is likely to fail partway through.</dd></div>
+<div><dt>The fix</dt><dd>No command of its own. The verdict lists the disk fixes, biggest first, and when space is short the check names the biggest space users it measured, even ones under their own warn line.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ✗ Disk space               9.6 GB free
+      under the 15 GB floor for a new agent&#x27;s installs and logs
+      Biggest space users measured: Claude Code scratch 4.9 GB, wt-search (worktree) 2.1 GB, Agent files 1.8 GB, shop_test 600 MB, remotion-webpack-bundle-a1b2 600 MB</code></pre></div>
+</div></section>
+
+<section class="check" id="worktrees"><div class="wrap narrow">
+<h2>Old worktrees <code>worktrees</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Git worktrees under your roots whose branch is merged, that have no changes, and that nobody has edited for seven days or more.</dd></div>
+<div><dt>Why it matters</dt><dd>Each worktree is a full copy of the project, often with its own installs. They pile up quietly.</dd></div>
+<div><dt>The fix</dt><dd>Remove the worktree (git worktree remove). Busy or changed ones are never listed.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Old worktrees            2 stale · wt-old-1, wt-old-2
+      Remove worktrees whose branch is merged and that have no changes.
+      $ git -C /Users/alex/code/myapp worktree remove /Users/alex/code/wt-old-1</code></pre></div>
+</div></section>
+
+<section class="check" id="logs"><div class="wrap narrow">
+<h2>Big logs <code>logs</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Log files over 100 MB in the log folders of the projects under your roots.</dd></div>
+<div><dt>Why it matters</dt><dd>Development logs grow without limit and nobody reads the old lines.</dd></div>
+<div><dt>The fix</dt><dd>Empty the log file (it stays in place, at zero bytes).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Big logs                 1 over 100 MB
+      /Users/alex/code/shop/log/development.log (1.30 GB)
+      Empty the log files you don&#x27;t need; they grow without limit.
+      $ : &gt; /Users/alex/code/shop/log/development.log</code></pre></div>
+</div></section>
+
+<section class="check" id="test_dbs"><div class="wrap narrow">
+<h2>Test databases <code>test_dbs</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Postgres test databases, and the ones whose worktree is gone. Runs only when psql is installed.</dd></div>
+<div><dt>Why it matters</dt><dd>Every worktree that ran its tests left a database behind; removing the worktree does not drop it.</dd></div>
+<div><dt>The fix</dt><dd>Drop the leftover database (dropdb --if-exists).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Test databases           6 · 1.8 GB
+      1 leftover test database (their worktree is gone): shop_test_wt_search
+      Drop the databases whose worktree is gone.
+      $ dropdb --if-exists shop_test_wt_search</code></pre></div>
+</div></section>
+
+<section class="check" id="chrome_copies"><div class="wrap narrow">
+<h2>Chrome leftover copies <code>chrome_copies</code></h2>
+<p class="where">macOS only</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Copies of the whole Chrome app that macOS Chrome makes each time it starts and leaves behind when it is killed.</dd></div>
+<div><dt>Why it matters</dt><dd>Each copy is a gigabyte or more. Browser scripts that crash leave one every time.</dd></div>
+<div><dt>The fix</dt><dd>Quit Chrome, then delete the copies (rm -rf). The Chrome guard hook stops new ones.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ✗ Chrome leftover copies   1.4 GB
+      Chrome left 1 copy of itself
+      Quit Chrome, then delete the copies. To stop new ones, start Chrome with --disable-features=MacAppCodeSignClone.
+      $ rm -rf &quot;/private/var/folders/xy/abc123/X/com.google.Chrome.code_sign_clone&quot;</code></pre></div>
+</div></section>
+
+<section class="check" id="leftovers"><div class="wrap narrow">
+<h2>Render leftovers <code>leftovers</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Remotion render folders left in the temporary folder. Playwright&#x27;s browsers are shown too, for information only.</dd></div>
+<div><dt>Why it matters</dt><dd>A video render copies its whole bundle into a temporary folder; a crashed render never cleans it up.</dd></div>
+<div><dt>The fix</dt><dd>Delete old render folders once no render is running (rm -rf).</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Render leftovers         0.9 GB
+      2 Remotion render folders: remotion-webpack-bundle-a1b2 (0.6 GB), remotion-webpack-bundle-c3d4 (0.3 GB)
+      Delete old render folders once no render is running.
+      $ rm -rf /private/var/folders/xy/abc123/T/remotion-webpack-bundle-a1b2</code></pre></div>
+</div></section>
+
+<section class="check" id="claude_scratch"><div class="wrap narrow">
+<h2>Claude Code scratch <code>claude_scratch</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Claude Code&#x27;s scratch folder (/tmp/claude-&lt;uid&gt;, or /private/tmp on a Mac), and the session folders in it where no file has changed in 36 hours.</dd></div>
+<div><dt>Why it matters</dt><dd>Each session keeps its scratch files there, and they are not cleaned up when the session ends. One Mac held 4.9 GB.</dd></div>
+<div><dt>The fix</dt><dd>Delete each stale session folder (rm -rf, one exact folder per line). Warns at 1 GB of stale folders.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Claude Code scratch      4.9 GB · 3 stale
+      /private/tmp/claude-501 holds 4.9 GB; 3 session folders idle 36+ h: -Users-alex-code-shop/5f0c2a7e (3.1 GB), …
+      Delete session folders where no file changed in 36 hours.
+      $ rm -rf /private/tmp/claude-501/-Users-alex-code-shop/5f0c2a7e</code></pre></div>
+</div></section>
+
+<section class="check" id="agent_files"><div class="wrap narrow">
+<h2>Agent files <code>agent_files</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>The size of ~/.claude, ~/.codex and agent scratch folders.</dd></div>
+<div><dt>Why it matters</dt><dd>Old sessions and transcripts add up to many gigabytes over a few months.</dd></div>
+<div><dt>The fix</dt><dd>Change a setting: lower Claude Code&#x27;s cleanupPeriodDays so old sessions are removed sooner.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Agent files              9.4 GB
+      ~/.claude, ~/.codex and scratch folders hold 9.4 GB
+      Lower Claude Code&#x27;s cleanupPeriodDays setting so old sessions are removed sooner.</code></pre></div>
+</div></section>
+
+<section class="check" id="turning-off"><div class="wrap narrow">
+<h2>Turning a check off</h2>
+<p>Put its id in <code>disabled</code> in <code>~/.config/host-headroom/config.toml</code>. A watched folder is turned off as <code>watch:&lt;label&gt;</code>. An id it does not know is an error, so a typo never switches a check off quietly.</p>
+<pre><code>disabled = ["test_dbs", "watch:Build cache"]</code></pre>
+<p>Watched folders are your own extra disk checks: a label, the paths, the sizes that make them amber and red, and an optional fix and command. See the config section of the README.</p>
+</div></section>
+
+</main>
+<footer><div class="wrap">
+<span>host-headroom 1.0.5</span>
+<a href="https://github.com/workingBen/host-headroom">Source on GitHub</a>
+<a href="https://github.com/workingBen/host-headroom/blob/main/CHANGELOG.md">Changelog</a>
+<a href="https://github.com/workingBen/host-headroom/blob/main/LICENSE">MIT License</a>
+</div></footer>
+
+</body>
+</html>

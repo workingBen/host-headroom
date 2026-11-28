@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 140" width="720" height="140" role="img" aria-labelledby="t d">
+<title id="t">host-headroom. Room for another AI coding agent? Ask first.</title>
+<desc id="d">host-headroom: one read-only command that says whether another AI coding agent fits on this machine.</desc>
+<defs>
+<radialGradient id="band" gradientUnits="userSpaceOnUse" cx="634" cy="0" r="800" gradientTransform="translate(634 0) scale(1 0.85) translate(-634 0)"><stop offset="0" stop-color="#1e3a66"/><stop offset=".4" stop-color="#152a4a"/><stop offset=".72" stop-color="#0f1d33"/><stop offset="1" stop-color="#0b1526"/></radialGradient>
+<clipPath id="clip"><rect width="720" height="140" rx="16"/></clipPath>
+<filter id="glow" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<g clip-path="url(#clip)">
+<rect width="720" height="140" fill="url(#band)"/>
+<g transform="translate(32 38) scale(0.9)"><path d="M6 7 H58" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/><path d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="#4ba3ff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" fill="none" stroke="#ffffff" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" height="10" rx="4" fill="none" stroke="#ffffff" stroke-width="3.5"/></g>
+<text x="104" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="800" letter-spacing="-1.4" fill="#ffffff">host-headroom</text>
+<text x="105" y="104" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#dbe6f7">Room for another AI coding agent? Ask first.</text>
+<rect x="528" y="22" width="164" height="140" rx="16" fill="#faf8f2"/>
+<text x="544" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2a24">Memory</text><text x="676" y="50" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="10.2" fill="#7a7468">8 GB</text>
+<rect x="544" y="56.6" width="132" height="9" rx="4.5" fill="#ece6da"/><rect x="544" y="56.6" width="76.56" height="9" rx="4.5" fill="#0071e3"/>
+<text x="544" y="83.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2a24">Disk</text><text x="676" y="83.6" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="10.2" fill="#7a7468">256 GB</text>
+<rect x="544" y="90.2" width="132" height="9" rx="4.5" fill="#ece6da"/><rect x="544" y="90.2" width="80.52" height="9" rx="4.5" fill="#0071e3"/>
+<rect x="489" y="102" width="122" height="36" rx="18" fill="#56d364" opacity=".35" filter="url(#glow)"/><rect x="489" y="102" width="122" height="36" rx="18" fill="#56d364" opacity=".22"/><rect x="494" y="107" width="112" height="26" rx="13" fill="#1a7f37"/><text x="550" y="124.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="800" letter-spacing="0.5" fill="#ffffff">ROOM FOR 3</text>
+</g>
+</svg>
