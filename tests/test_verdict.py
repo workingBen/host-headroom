@@ -84,6 +84,22 @@ class Verdict(unittest.TestCase):
         self.assertEqual(v.needs, [big, mid])
         self.assertEqual(v.line, "Room if you free 2.5 GB: Logs, Chrome leftover copies")
 
+    def test_room_if_counts_what_fits_after_the_fixes(self):
+        c = cfg()
+        floor = host_headroom.disk_floor_for(c, mac())
+        big = check("logs", "Logs", "warn", 2 * GB, "disk")
+        # disk room -1.5 GB + 2 GB freed = 0.5 GB: not one; add 3 GB more -> 3.5 GB -> 3 fit.
+        bigger = check("chrome_copies", "Chrome leftover copies", "red", 3 * GB, "disk")
+        v = compute_verdict(mac(), mem(8 * GB, 6 * GB), floor - GB * 3 // 2,
+                            [agent(10, int(0.6 * GB))], [], [big, bigger], c, {})
+        self.assertEqual(v.kind, "room_if")
+        self.assertEqual(v.needs, [bigger])
+        self.assertEqual(v.fits_after, 1)
+        v = compute_verdict(mac(), mem(8 * GB, 6 * GB), floor - GB * 3 // 2,
+                            [agent(10, int(0.6 * GB))], [],
+                            [check("logs", "Logs", "warn", 5 * GB, "disk")], c, {})
+        self.assertEqual(v.fits_after, 3)
+
     def test_memory_frees_count_toward_memory(self):
         server = check("servers", "Dev servers", "warn", GB, "memory", "now")
         v = compute_verdict(mac(), mem(8 * GB, int(1.3 * GB)), BIG_DISK,

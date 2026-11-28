@@ -74,6 +74,42 @@ class PrivacyScanTest(unittest.TestCase):
         self.commit("a.txt", "path /" + "Users/bob/x\n")
         self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
 
+    def commit_bytes(self, name, data):
+        with open(os.path.join(self.repo, name), "wb") as f:
+            f.write(data)
+        git(self.repo, "add", name)
+        git(self.repo, "commit", "-q", "-m", "c")
+
+    def test_media_bytes_skip_only_the_email_rule(self):
+        # Compressed image data can hold an email-shaped run by chance; that alone
+        # must not fail the scan, in the tree or in history.
+        noise = b"GIF89a\x00\x01\xff" + b"ab@" + b"cd.efg" + b"\x00\xfe\n"
+        self.fresh("media-ok")
+        self.commit_bytes("hero.gif", noise)
+        self.commit_bytes("shot.PNG", noise)
+        self.commit_bytes("clip.mp4", noise)
+        self.commit_bytes("photo.jpg", noise)
+        r = self.scan()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # the same bytes in a text file still fail
+        self.commit_bytes("notes.txt", b"ab@" + b"cd.efg\n")
+        self.assertEqual(self.scan().returncode, 1)
+        # a real path or a private term inside media still fails
+        for i, leak in enumerate((b"/" + b"Users/bob/x", b"ZebraCorn")):
+            self.fresh("media-leak%d" % i)
+            self.commit_bytes("hero.gif", noise + leak + b"\x00")
+            r = self.scan()
+            self.assertEqual(r.returncode, 1, (leak, r.stdout + r.stderr))
+            self.assertIn("hero.gif", r.stdout)
+            # gone from the tree, the leak is still in history and still caught there
+            git(self.repo, "rm", "-q", "hero.gif")
+            git(self.repo, "commit", "-q", "-m", "c")
+            r = self.scan()
+            self.assertEqual(r.returncode, 1, (leak, r.stdout + r.stderr))
+            hits = r.stdout.splitlines()[:-1]
+            self.assertTrue(hits, r.stdout)
+            self.assertTrue(all(h.startswith("history ") and "hero.gif" in h for h in hits), hits)
+
     def test_generic_email_leak(self):
         self.fresh("email")
         self.commit("a.txt", "mail bob@" + "gmail.com\n")
@@ -150,6 +186,30 @@ class PrivacyScanTest(unittest.TestCase):
         self.commit("a.txt", "fine zebracorn\n")
         r = self.scan("--generic-only", terms=os.path.join(self.tmp.name, "nope"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def commit_as_committer(self, committer_email):
+        self.fresh("committer")
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("fine\n")
+        git(self.repo, "add", "a.txt")
+        env = dict(os.environ, GIT_AUTHOR_NAME="x", GIT_AUTHOR_EMAIL="1+x@users.noreply.github.com",
+                   GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL=committer_email)
+        subprocess.run(["git", "commit", "-q", "-m", "c"], cwd=self.repo, env=env, check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_github_web_merge_committer_is_allowed(self):
+        self.commit_as_committer("noreply@github.com")
+        r = self.scan("--generic-only", terms="")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.strip().endswith("privacy scan: clean"), r.stdout)
+
+    def test_other_github_addresses_still_flagged(self):
+        self.commit_as_committer("support@" + "github.com")
+        self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
+
+    def test_lookalike_noreply_still_flagged(self):
+        self.commit_as_committer("noreply@github.com." + "evil.io")
+        self.assertEqual(self.scan("--generic-only", terms="").returncode, 1)
 
 
 if __name__ == "__main__":

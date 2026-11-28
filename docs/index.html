@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>host-headroom</title>
+<meta name="description" content="Is there room for one more AI coding agent on this machine? One read-only command answers, names why, and prints the fix.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="host-headroom">
+<meta property="og:description" content="Is there room for one more AI coding agent on this machine? One read-only command answers, names why, and prints the fix.">
+<meta property="og:image" content="https://workingben.github.io/host-headroom/assets/social-card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#top">Skip to content</a>
+<div class="band">
+<nav aria-label="Main"><div class="wrap">
+<a class="brand" href="index.html"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M6 7 H58" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path class="up" d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" height="10" rx="4" fill="none" stroke="currentColor" stroke-width="3.5"/></svg>host-headroom</a>
+<div class="links">
+<a class="wide" href="index.html#how">How it works</a>
+<a href="checks.html">Checks</a>
+<a href="results.html">Results</a>
+<a class="wide" href="https://github.com/workingBen/host-headroom"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>GitHub</a>
+</div>
+</div></nav>
+<header class="hero" id="top"><div class="wrap"><div>
+<p class="eyebrow">For AI coding agents</p>
+<h1>Is there room for one more agent?</h1>
+</div><div>
+<p class="lede">host-headroom checks your machine and answers in one line: <b>room for N</b>, <b>room if you free X GB</b>, or <b>no room</b>. It names exactly why and prints the command that fixes it.</p>
+<div class="cmd"><code id="install-cmd">pipx install git+https://github.com/workingBen/host-headroom</code><button class="copy" type="button" data-copy="install-cmd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span></button></div>
+<a class="alt" href="#install">Or add it to Claude Code <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+<ul class="facts"><li>Read-only</li><li>One Python file, no dependencies</li><li>macOS, Linux, containers</li></ul>
+</div>
+</div></header>
+</div>
+<main id="main">
+<div class="hero-fig"><div class="wrap">
+<figure class="shot hero-video" id="hero-shot"><div class="pinned"><div class="term"><video autoplay muted loop playsinline preload="metadata" width="1600" height="900" poster="assets/shots/hero-poster.png" aria-label="Side by side: host-headroom in the terminal and its web dashboard both say ROOM IF YOU FREE 1.2 GB. Three printed fixes are copied and run one at a time, and both views update after each: stopping a stuck test run frees 1.2 GB of memory (ROOM FOR 1), emptying a log frees 14.6 GB of disk (ROOM FOR 2), and stopping a forgotten dev server frees 0.6 GB of memory (ROOM FOR 3)."><source src="assets/shots/hero.mp4" type="video/mp4"><img src="assets/shots/hero.gif" width="960" height="540" alt="host-headroom in the terminal and its web dashboard: ROOM IF YOU FREE 1.2 GB, then three printed fixes run one at a time: ROOM FOR 1, ROOM FOR 2, ROOM FOR 3."></video></div>
+<span class="pin-note" aria-hidden="true"><i>FIX 1</i><b>Test run stuck<br>for three days</b></span>
+<span class="pin-room" aria-hidden="true">ROOM FOR 3</span></div>
+<figcaption class="cap">The same answer in the terminal and the web dashboard, after each of three printed fixes. Sample output on a demo Mac; a real capture replaces it before launch.</figcaption></figure>
+</div></div>
+
+<section id="steps"><div class="wrap">
+<h2>Three steps, every time</h2>
+<p class="intro">Ask before you start another session. The answer comes with its own fix.</p>
+<ol class="steps">
+<li><span class="n">1</span><h3>Run it</h3><p>Type <code>host-headroom</code>. It reads memory, disk and what is running. It usually takes a few seconds, and it changes nothing.</p></li>
+<li><span class="n">2</span><h3>Read the verdict</h3><p>The first line is the answer: room for how many, room once you free something, or no room and why.</p></li>
+<li><span class="n">3</span><h3>Run the printed fix</h3><p>Each problem comes with the exact command, biggest first. Run the ones you agree with, then ask again.</p></li>
+</ol>
+<figure class="shot after"><div class="term"><picture><source srcset="assets/shots/verdict-after-dark.svg" media="(prefers-color-scheme: dark)"><img src="assets/shots/verdict-after-light.svg" width="840" height="296" alt="host-headroom output after the three fixes: ROOM FOR 3. Three idle sessions, or one that runs its tests. Nothing to fix."></picture></div>
+<figcaption class="cap">After the three fixes: room for three. Sample output.</figcaption></figure>
+</div></section>
+
+<section id="checks"><div class="wrap">
+<h2>What it checks</h2>
+<p class="intro">Twelve checks, in two groups: what is using memory right now, and what is filling the disk. Each one can be turned off in the config.</p>
+<div class="groups">
+<div><p class="group-h">Right now</p><ul class="ruled">
+<li><a href="checks.html#memory"><span>Memory</span><span class="tag"></span></a></li>
+<li><a href="checks.html#stuck_tests"><span>Stuck test runs</span><span class="tag"></span></a></li>
+<li><a href="checks.html#suites_at_once"><span>Test suites at once</span><span class="tag"></span></a></li>
+<li><a href="checks.html#servers"><span>Dev servers left running</span><span class="tag"></span></a></li>
+<li><a href="checks.html#orphans"><span>Orphaned processes</span><span class="tag"></span></a></li>
+</ul></div>
+<div><p class="group-h">On disk</p><ul class="ruled">
+<li><a href="checks.html#disk"><span>Disk space</span><span class="tag"></span></a></li>
+<li><a href="checks.html#worktrees"><span>Old worktrees</span><span class="tag"></span></a></li>
+<li><a href="checks.html#logs"><span>Big logs</span><span class="tag"></span></a></li>
+<li><a href="checks.html#test_dbs"><span>Test databases</span><span class="tag"></span></a></li>
+<li><a href="checks.html#chrome_copies"><span>Chrome leftover copies</span><span class="tag">macOS only</span></a></li>
+<li><a href="checks.html#leftovers"><span>Render leftovers</span><span class="tag"></span></a></li>
+<li><a href="checks.html#agent_files"><span>Agent files</span><span class="tag"></span></a></li>
+</ul></div>
+</div>
+<a class="more" href="checks.html">Every check, its fix and an example <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+</div></section>
+
+<section id="how"><div class="wrap">
+<h2>How it decides &ldquo;room for N&rdquo;</h2>
+<p class="intro">Memory and disk are worked out the same way: what is left above a safety floor, divided by what one more session costs. The smaller answer wins.</p>
+<figure class="diagram" role="img" aria-label="Memory: available memory minus a 15 percent safety floor, divided by the size of one session, gives the memory fit. Disk: free disk minus the disk floor, divided by the disk one agent needs, gives the disk fit. Room for N is the smaller of the two. Hard stops override it.">
+<svg viewBox="0 0 1000 470" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<text class="d-lane" x="0" y="30">MEMORY</text>
+<rect class="d-box" x="0" y="44" width="200" height="104" rx="12"/>
+<text class="d-t" x="100" y="80" text-anchor="middle">Available memory</text>
+<text class="d-s" x="100" y="106" text-anchor="middle">free, plus what the</text>
+<text class="d-s" x="100" y="127" text-anchor="middle">system can drop now</text>
+<text class="d-op" x="222" y="105" text-anchor="middle">&#8722;</text>
+<rect class="d-box" x="244" y="44" width="200" height="104" rx="12"/>
+<text class="d-t" x="344" y="80" text-anchor="middle">Safety floor</text>
+<text class="d-s" x="344" y="106" text-anchor="middle">15% of memory</text>
+<text class="d-s" x="344" y="127" text-anchor="middle">(25% if compressed)</text>
+<text class="d-op" x="466" y="105" text-anchor="middle">&#247;</text>
+<rect class="d-box" x="488" y="44" width="212" height="104" rx="12"/>
+<text class="d-t" x="594" y="80" text-anchor="middle">One session</text>
+<text class="d-s" x="594" y="106" text-anchor="middle">idle: a typical agent</text>
+<text class="d-s" x="594" y="127" text-anchor="middle">tests: plus the largest run</text>
+<path class="d-line" d="M704 96 H726 M719 90 L726 96 L719 102"/>
+<rect class="d-box" x="732" y="44" width="118" height="104" rx="12"/>
+<text class="d-t" x="791" y="88" text-anchor="middle">Memory</text>
+<text class="d-t" x="791" y="112" text-anchor="middle">fit</text>
+
+<text class="d-lane" x="0" y="210">DISK</text>
+<rect class="d-box" x="0" y="224" width="200" height="104" rx="12"/>
+<text class="d-t" x="100" y="260" text-anchor="middle">Free disk</text>
+<text class="d-s" x="100" y="286" text-anchor="middle">on the main volume</text>
+<text class="d-op" x="222" y="285" text-anchor="middle">&#8722;</text>
+<rect class="d-box" x="244" y="224" width="200" height="104" rx="12"/>
+<text class="d-t" x="344" y="260" text-anchor="middle">Disk floor</text>
+<text class="d-s" x="344" y="286" text-anchor="middle">15 GB on a computer</text>
+<text class="d-s" x="344" y="307" text-anchor="middle">5 GB in a container</text>
+<text class="d-op" x="466" y="285" text-anchor="middle">&#247;</text>
+<rect class="d-box" x="488" y="224" width="212" height="104" rx="12"/>
+<text class="d-t" x="594" y="260" text-anchor="middle">One agent's disk</text>
+<text class="d-s" x="594" y="286" text-anchor="middle">a typical worktree</text>
+<text class="d-s" x="594" y="307" text-anchor="middle">(1 GB if there are none)</text>
+<path class="d-line" d="M704 276 H726 M719 270 L726 276 L719 282"/>
+<rect class="d-box" x="732" y="224" width="118" height="104" rx="12"/>
+<text class="d-t" x="791" y="268" text-anchor="middle">Disk</text>
+<text class="d-t" x="791" y="292" text-anchor="middle">fit</text>
+
+<path class="d-line" d="M850 96 H865 V166 M850 276 H865 V206 M865 186 H874 M867 180 L874 186 L867 192"/>
+<rect class="d-key" x="880" y="126" width="120" height="120" rx="14"/>
+<text class="d-t" x="940" y="168" text-anchor="middle">Room</text>
+<text class="d-t" x="940" y="190" text-anchor="middle">for N</text>
+<text class="d-s" x="940" y="214" text-anchor="middle">the smaller</text>
+<text class="d-s" x="940" y="234" text-anchor="middle">of the two</text>
+
+<path class="d-stop" d="M940 360 V252"/>
+<rect class="d-stop" x="0" y="360" width="1000" height="96" rx="12"/>
+<text class="d-red" x="24" y="398">Hard stops: no plain &ldquo;room&rdquo; while any of these is true</text>
+<text class="d-s" x="24" y="428">a stuck test run &#183; several full suites at once on 16 GB or less &#183; swap over 90% full &#183; high memory pressure (Mac)</text>
+</svg>
+</figure>
+<p class="swipe">Swipe sideways to see the whole diagram.</p>
+<dl class="defs">
+<div><dt>Idle or running its tests</dt><dd>An <b>idle</b> session costs what a running agent typically holds by itself (the median of the agents running now, 0.8 GB when none are). A session that <b>runs its tests</b> also needs room for the largest test run seen, 3 GB until one has been measured. The verdict gives both: &ldquo;room for 2 idle sessions, or 1 that runs its tests.&rdquo;</dd></div>
+<div><dt>Available memory</dt><dd>What could be handed to a new process right now. On a Mac that is free, speculative and purgeable pages, plus inactive pages only as far as files back them. Memory that can only be compressed or swapped does not count.</dd></div>
+<div><dt>The safety floor</dt><dd>15% of memory always stays free. On a Mac whose compressor already holds 20% or more of memory, the floor rises to 25%, and the verdict says memory is heavily compressed.</dd></div>
+<div><dt>Room if you free</dt><dd>When nothing fits, it adds the biggest fixes from the problem list, one at a time, until one session would fit, and names them. A hard stop is cleared only by its own fix.</dd></div>
+<div><dt>Couldn't check</dt><dd>If memory or disk cannot be read, the answer is never &ldquo;room&rdquo;. Any check that could not run is named at the end of the verdict.</dd></div>
+</dl>
+</div></section>
+
+<section id="environments"><div class="wrap">
+<h2>Where it runs</h2>
+<p class="intro">It works out where it is first, then reads what that place really has. Inside a container, that means the container's own limits, not the host's.</p>
+<div class="scroll"><table class="env">
+<thead><tr><th scope="col">Environment</th><th scope="col">Memory</th><th scope="col">Disk</th><th scope="col">Processes and ports</th></tr></thead>
+<tbody>
+<tr><th scope="row">macOS</th><td data-label="Memory"><code>vm_stat</code> pages and the compressor, swap from <code>sysctl vm.swapusage</code>, and the system's memory pressure level</td><td data-label="Disk">The Data volume, 15 GB floor</td><td data-label="Processes and ports"><code>ps</code> and <code>lsof</code>; also looks for leftover Chrome copies</td></tr>
+<tr><th scope="row">Linux host</th><td data-label="Memory"><code>MemAvailable</code> and swap from <code>/proc/meminfo</code>; out-of-memory kills from <code>/proc/vmstat</code></td><td data-label="Disk">The root volume, 15 GB floor</td><td data-label="Processes and ports"><code>ps</code> (or <code>/proc</code> when ps is missing) and <code>ss</code></td></tr>
+<tr><th scope="row">Container</th><td data-label="Memory">The cgroup limit (<code>memory.max</code>, or the v1 limit) less what is in use, plus file pages it can drop; out-of-memory kills from <code>memory.events</code></td><td data-label="Disk">The root volume, 5 GB floor</td><td data-label="Processes and ports">The same as a Linux host, inside the container</td></tr>
+</tbody></table></div>
+<p class="note">A container is recognized by <code>/.dockerenv</code>, a <code>container=</code> variable on its first process, or a cgroup memory limit.</p>
+</div></section>
+
+<section id="install"><div class="wrap">
+<h2>Install</h2>
+<p class="intro">Python 3.9 or newer. Nothing else.</p>
+<div class="install">
+<div><h3>With pipx</h3>
+<pre><code>pipx install git+https://github.com/workingBen/host-headroom</code></pre>
+<p class="note">That works once the repository is public. Until then, clone it and run <code>pipx install .</code> from the clone.</p></div>
+<div><h3>As a single file</h3>
+<pre><code>mkdir -p ~/.local/bin
+cp host_headroom.py ~/.local/bin/host-headroom
+chmod +x ~/.local/bin/host-headroom</code></pre>
+<p class="note">Make sure <code>~/.local/bin</code> is on your PATH.</p></div>
+<div><h3>Claude Code plugin</h3>
+<pre><code>/plugin marketplace add workingBen/host-headroom
+/plugin install host-headroom@host-headroom</code></pre>
+<p class="note">Adds a &ldquo;check the machine&rdquo; skill and a session-start warning that stays silent unless something is red.</p></div>
+<div><h3>Worktrunk add-on</h3>
+<pre><code>wt headroom
+wt headroom install-hook</code></pre>
+<p class="note">Copy <code>wt-headroom</code> onto your PATH and Worktrunk finds it. <code>install-hook</code> prints a pre-remove hook that refuses to remove a busy worktree.</p></div>
+</div>
+</div></section>
+
+<section id="promise"><div class="wrap">
+<h2>The promise</h2>
+<div class="promise">
+<div><h3>Read-only</h3><p>It never stops a process and never deletes a file. Fixes are printed as commands for you to run. The only things it writes are a small cache in <code>~/.cache/host-headroom/</code> and the <code>--html</code> page you ask for.</p></div>
+<div><h3>It never guesses</h3><p>If a check cannot run, it says &ldquo;couldn't check&rdquo; and the verdict names it. It never reports all clear while something is unknown.</p></div>
+</div>
+</div></section>
+
+<section id="results"><div class="wrap">
+<h2>Tested on real machines</h2>
+<p class="intro">Known problems are planted on a real machine, host-headroom runs, and each one is graded: named, or not. The misses are published too.</p>
+<ul class="stats"><li><b>46 of 50</b><span>planted problems named</span></li><li><b>5</b><span>full runs</span></li><li><b>0</b><span>false all-clears</span></li></ul>
+<p class="callout"><b>macOS only, so far.</b> Runs on a Linux host and in containers are still to come.</p>
+<a class="more" href="results.html">Every run, every plant <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+</div></section>
+
+<section id="related"><div class="wrap narrow">
+<h2>Related tools</h2>
+<p class="intro">host-headroom only tells you where the room went. These reclaim it.</p>
+<ul class="ruled related">
+<li><span class="row"><span>Mole</span><span class="tag">cleans a whole Mac</span></span></li>
+<li><span class="row"><span>zclean</span><span class="tag">kills orphaned agent processes</span></span></li>
+<li><span class="row"><span>cc-reaper</span><span class="tag">also cleans up orphaned agents</span></span></li>
+<li><span class="row"><span>claude-code-cleaner</span><span class="tag">trims ~/.claude</span></span></li>
+</ul>
+</div></section>
+
+</main>
+<footer><div class="wrap">
+<span>host-headroom 1.0.4</span>
+<a href="https://github.com/workingBen/host-headroom">Source on GitHub</a>
+<a href="https://github.com/workingBen/host-headroom/blob/main/CHANGELOG.md">Changelog</a>
+<a href="https://github.com/workingBen/host-headroom/blob/main/LICENSE">MIT License</a>
+</div></footer>
+<script>
+document.querySelectorAll("[data-copy]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var t = document.getElementById(b.getAttribute("data-copy")).textContent;
+    var label = b.querySelector("span");
+    navigator.clipboard.writeText(t).then(function () {
+      label.textContent = "Copied";
+      setTimeout(function () { label.textContent = "Copy"; }, 2000);
+    });
+  });
+});
+var hero = document.querySelector("#hero-shot video");
+if (hero && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  hero.removeAttribute("autoplay");
+  hero.pause();
+}
+</script>
+</body>
+</html>

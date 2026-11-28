@@ -568,6 +568,11 @@ _TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
              "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
              "server_patterns", "agents", "thresholds", "watch"}
 _WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
+# Every check id `disabled` accepts (plus "watch:<label>" for a watched folder),
+# in report order.
+CHECK_IDS: tuple[str, ...] = (
+    "memory", "stuck_tests", "suites_at_once", "servers", "orphans", "disk",
+    "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "agent_files")
 
 
 class ConfigError(Exception):
@@ -764,6 +769,15 @@ def _str_list(value, key):
     return list(value)
 
 
+def _disabled(value):
+    ids = _str_list(value, "disabled")
+    for cid in ids:
+        _expect(cid in CHECK_IDS or (cid.startswith("watch:") and len(cid) > 6),
+                "disabled", "check ids (%s, or watch:<label>), not %r"
+                % (", ".join(CHECK_IDS), cid))
+    return set(ids)
+
+
 def _regexes(value, key):
     out = _str_list(value, key)
     for rx in out:
@@ -838,7 +852,7 @@ def _build(data):
         test_patterns=patterns["test_patterns"],
         server_patterns=patterns["server_patterns"],
         port_range=(port[0], port[1]), thresholds=thresholds,
-        disabled=set(_str_list(data.get("disabled", []), "disabled")),
+        disabled=_disabled(data.get("disabled", [])),
         watches=[_watch(w, n + 1) for n, w in enumerate(raw_watch)],
         idle_default=parse_size(data.get("idle_default", "0.8GB"), "idle_default"),
         tests_default=parse_size(data.get("tests_default", "3GB"), "tests_default"),
@@ -1714,6 +1728,7 @@ class Verdict:
     line: str
     footprint_idle: int = 0   # bytes per idle session the fit divided by
     footprint_tests: int = 0  # bytes per session that runs its tests
+    fits_after: int = 0       # room_if: idle sessions that fit once `needs` are fixed
 
 
 def _median(values):
@@ -1840,7 +1855,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
                            if disk_room <= 0 else
                            "not enough disk above the %s GB floor" % _gb0(floor))
 
-    kind, needs, freed = "no_room", [], 0
+    kind, needs, freed, fits_after = "no_room", [], 0, 0
     if mem_room is not None and disk_room is not None:
         if idle_fit >= 1 and not stops:
             kind = "room"
@@ -1856,7 +1871,8 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
                 rest = [c for c in cands if c.id not in stop_ids]
                 while True:
                     m, d = _freed(chosen)
-                    if _fits(idle_fp, mem_room + m, disk_room + d, disk_per_agent) >= 1:
+                    fits_after = _fits(idle_fp, mem_room + m, disk_room + d, disk_per_agent)
+                    if fits_after >= 1:
                         kind, freed = "room_if", m + d
                         needs = sorted(chosen, key=lambda c: c.frees, reverse=True)
                         break
@@ -1877,7 +1893,8 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
     if unknown:
         line = line.rstrip(".") + ". Couldn't check: " + ", ".join(unknown)
     return Verdict(kind, idle_fit, tests_fit, needs, reasons, unknown,
-                   estimated, line, int(idle_fp), int(tests_fp))
+                   estimated, line, int(idle_fp), int(tests_fp),
+                   fits_after if kind == "room_if" else 0)
 
 
 # --------------------------------------------------------------- outputs
@@ -2023,7 +2040,7 @@ def readings(probe, cfg, cache=None, now=None):
     if not procs:                # like unreadable memory: never "room"
         reason = "couldn't list running processes"
         verdict.update(kind="no_room", idle_fit=0, tests_fit=0, needs=[], freed=0,
-                       estimated=False, reasons=[reason] + verdict["reasons"])
+                       fits_after=0, estimated=False, reasons=[reason] + verdict["reasons"])
         verdict["line"] = "No room: " + reason + (
             ". Couldn't check: " + ", ".join(v.unknown) if v.unknown else "")
     return {"version": VERSION, "checked_at": _stamp(now),
@@ -2085,7 +2102,8 @@ def _verdict_lines(r):
     elif v["kind"] == "room_if":
         head = "ROOM IF YOU FREE %s GB" % _gb1(v["freed"])
         by_id = {c["id"]: c for c in r["checks"]}
-        detail = "1 more agent fits after: " + "; ".join(
+        n = v.get("fits_after") or 1
+        detail = "%d more %s after: " % (n, "agent fits" if n == 1 else "agents fit") + "; ".join(
             "%s (%s GB)" % (_FIX_PHRASE.get(cid, "clear " + by_id[cid]["name"]),
                             _gb1(by_id[cid]["frees"])) for cid in v["needs"])
     else:
@@ -2132,8 +2150,7 @@ def _problem_lines(r):
 
 
 def render_text(r):
-    out = ["host-headroom %s · %s · %s" % (VERSION.rsplit(".", 1)[0],
-                                          r["env"]["label"], _when(r)), ""]
+    out = ["host-headroom %s · %s · %s" % (VERSION, r["env"]["label"], _when(r)), ""]
     out += _verdict_lines(r) + [""] + _running_lines(r) + [""] + _problem_lines(r)
     if r["verdict"]["unknown"]:
         out += ["", "Couldn't check: " + ", ".join(r["verdict"]["unknown"])]
@@ -2193,59 +2210,77 @@ def render_brief(b):
 # ----------------------------------------------------------- html output
 # One self-contained page: verdict, gauges, running now, problems with fixes.
 _CSS = """
-:root{--bg:#f4f6f6;--surface:#fff;--fg:#1d2827;--muted:#56625f;--line:#dfe5e4;
---accent:#0d9488;--ok:#15803d;--warn:#b45309;--red:#b91c1c;--unknown:#6b7280;--meter:#e6eceb;
+:root{--bg:#f4f6f6;--surface:#fff;--fg:#1d2827;--muted:#56625f;--label:#36423f;--line:#dfe5e4;
+--accent:#0d9488;--brand:#0071e3;--ok:#15803d;--warn:#b45309;--red:#b91c1c;--unknown:#6b7280;--meter:#e6eceb;
 --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#111716;
---surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--line:#2c3736;--accent:#2dd4bf;--ok:#4ade80;
+--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--label:#c9d3d1;--line:#2c3736;--accent:#2dd4bf;--brand:#4ba3ff;--ok:#4ade80;
 --warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;--meter:#24302e;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#111716;--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;
---line:#2c3736;--accent:#2dd4bf;--ok:#4ade80;--warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;
+:root[data-theme="dark"]{--bg:#111716;--surface:#1a2221;--fg:#e6eceb;--muted:#9aa8a6;--label:#c9d3d1;
+--line:#2c3736;--accent:#2dd4bf;--brand:#4ba3ff;--ok:#4ade80;--warn:#fbbf24;--red:#f87171;--unknown:#9ca3af;
 --meter:#24302e;color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:17px;line-height:1.5;margin:0}
 .wrap{max-width:760px;margin:0 auto;padding:28px 16px 60px}
-h1{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 6px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding-bottom:10px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+.brand{display:inline-flex;align-items:center;gap:9px;font-size:20px;font-weight:700;line-height:1;letter-spacing:-.01em}
+.mk{width:28px;height:28px;flex:none}.mk .up{color:var(--brand)}.meta{font-size:15px;color:var(--muted)}
 .verdict{border-left:6px solid var(--unknown);background:var(--surface);padding:14px 16px;border-radius:0 12px 12px 0}
 .verdict.ok{border-left-color:var(--ok)}.verdict.warn{border-left-color:var(--warn)}.verdict.red{border-left-color:var(--red)}
-.verdict b{display:block;font-size:26px;line-height:1.2}.verdict p{margin:4px 0 0;color:var(--muted)}
+.verdict b{display:block;font-size:26px;line-height:1.2}.verdict.ok b{color:var(--ok)}.verdict.warn b{color:var(--warn)}.verdict.red b{color:var(--red)}.verdict p{margin:4px 0 0;color:var(--muted)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:18px;margin-top:22px}
-.tile{border-top:4px solid var(--line);padding-top:8px;min-width:0}
-.tile.ok{border-top-color:var(--ok)}.tile.warn{border-top-color:var(--warn)}
-.tile.red{border-top-color:var(--red)}.tile.unknown{border-top-color:var(--unknown)}
-.k{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tile{min-width:0}
+.k{font-size:14px;font-weight:600;color:var(--label);text-transform:uppercase;letter-spacing:.06em}
 .v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.v.ok{color:var(--ok)}.v.warn{color:var(--warn)}.v.red{color:var(--red)}.v.unknown{color:var(--unknown)}
 .meter{height:12px;border-radius:6px;background:var(--meter);overflow:hidden;margin:6px 0}
 .meter i{display:block;height:100%}.keys{font-size:14px;color:var(--muted)}
-h2{font-size:15px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:30px 0 6px}
+h2{font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--label);margin:30px 0 6px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}
 td,th{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
 th{color:var(--muted);font-weight:600}td.n{font-variant-numeric:tabular-nums}tr.kid td:first-child{padding-left:18px;color:var(--muted)}
 .todo{border-left:5px solid var(--warn);background:var(--surface);padding:12px 14px;margin:10px 0;border-radius:0 12px 12px 0}
-.todo.red{border-left-color:var(--red)}.todo b{font-size:19px;display:block}
+.todo.red{border-left-color:var(--red)}.todo b{font-size:19px;display:flex;align-items:flex-start;gap:8px}
+.ic{width:20px;height:20px;flex:none}.todo b .ic{margin-top:3px;color:var(--warn)}.todo.red b .ic{color:var(--red)}
 .todo p{margin:2px 0 0;color:var(--muted)}
 .fix{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:8px}
 code{font-family:ui-monospace,Menlo,monospace;font-size:14px;background:var(--bg);border:1px solid var(--line);
 border-radius:8px;padding:5px 9px;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .cp{font:inherit;font-size:15px;font-weight:700;color:var(--accent);background:none;border:1px solid var(--accent);
-border-radius:8px;padding:4px 12px;cursor:pointer}.cp:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+border-radius:8px;padding:4px 12px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}.cp .ic{width:16px;height:16px}.cp:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .oks{display:flex;flex-wrap:wrap;gap:8px 18px;color:var(--muted)}
-.dot{width:11px;height:11px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px}
+.oks>span{display:inline-flex;align-items:center;gap:6px}.oks .ic{width:17px;height:17px;color:var(--ok)}
 .none,.foot{color:var(--muted)}.foot{margin-top:34px;font-size:15px}
 """
 _JS = """document.addEventListener('click',function(ev){var b=ev.target.closest('.cp');if(!b)return;
-var done=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},2000)};
+var l=b.querySelector('span')||b;var done=function(){l.textContent='Copied';setTimeout(function(){l.textContent='Copy'},2000)};
 var pick=function(){var r=document.createRange();r.selectNodeContents(b.previousElementSibling);
 var s=getSelection();s.removeAllRanges();s.addRange(r)};
 try{navigator.clipboard.writeText(b.dataset.cmd).then(done,pick)}catch(err){pick()}});"""
 
 
+_MARK = ('<svg class="mk" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 7 H58" stroke="currentColor" '
+         'stroke-width="4" stroke-linecap="round"/><path class="up" d="M32 13 V30 M27.5 17.5 L32 13 L36.5 17.5 '
+         'M27.5 25.5 L32 30 L36.5 25.5" fill="none" stroke="currentColor" stroke-width="3.2" '
+         'stroke-linecap="round" stroke-linejoin="round"/><rect x="10" y="37" width="44" height="8" rx="4" '
+         'fill="none" stroke="currentColor" stroke-width="3.2" opacity=".5"/><rect x="10" y="49" width="44" '
+         'height="10" rx="4" fill="none" stroke="currentColor" stroke-width="3.5"/></svg>')
+_SVG = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" ' \
+       'stroke-linecap="round" stroke-linejoin="round">%s</svg>'
+_ICON = {
+    "ok": _SVG % '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 10"/>',
+    "red": _SVG % '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+    "warn": _SVG % '<path d="M12 3.5L21.5 20h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+    "copy": _SVG % '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
+}
+
+
 def _gauge(e, label, big, sub, used, total, status):
     pct = 100.0 * used / total if total else 0
-    return ('<div class="tile %s"><div class="k">%s</div><div class="v">%s</div>'
+    return ('<div class="tile %s"><div class="k">%s</div><div class="v %s">%s</div>'
             '<div class="meter" role="img" aria-label="%s %d%% used"><i style="width:%.0f%%;'
             'background:var(--%s)"></i></div><div class="keys">%s</div></div>'
-            % (status, e(label), e(big), e(label), pct, pct, status, e(sub)))
+            % (status, e(label), status, e(big), e(label), pct, pct, status, e(sub)))
 
 
 def render_html(r):
@@ -2287,27 +2322,28 @@ def render_html(r):
 
     def fix(c):
         parts = ["<span>%s</span>" % e(ln) for ln in c["fix"].splitlines() if ln]
-        parts += ['<code>%s</code><button type="button" class="cp" data-cmd="%s">Copy</button>'
-                  % (e(ln), e(ln)) for ln in c["cmd"].splitlines() if ln]
+        parts += ['<code>%s</code><button type="button" class="cp" data-cmd="%s">%s<span>Copy</span></button>'
+                  % (e(ln), e(ln), _ICON["copy"]) for ln in c["cmd"].splitlines() if ln]
         return '<div class="fix">%s</div>' % "".join(parts) if parts else ""
     bad = ([c for c in r["checks"] if c["status"] == "red"]
            + [c for c in r["checks"] if c["status"] == "warn"])
-    todo = "".join('<div class="todo %s"><b>%s: %s</b><p>%s</p>%s</div>' % (
-        c["status"], e(c["name"]), e(c["value"]), e(c["why"]), fix(c)) for c in bad
+    todo = "".join('<div class="todo %s"><b>%s<span>%s: %s</span></b><p>%s</p>%s</div>' % (
+        c["status"], _ICON[c["status"]], e(c["name"]), e(c["value"]), e(c["why"]), fix(c)) for c in bad
     ) or '<p class="none">Nothing to fix.</p>'
-    oks = "".join('<span title="%s"><span class="dot"></span>%s <small>%s</small></span>' % (
-        e(c["why"]), e(c["name"]), e(c["value"])) for c in r["checks"] if c["status"] == "ok")
+    oks = "".join('<span title="%s">%s<span>%s <small>%s</small></span></span>' % (
+        e(c["why"]), _ICON["ok"], e(c["name"]), e(c["value"])) for c in r["checks"] if c["status"] == "ok")
     unknown = ('<h2>Couldn\'t check</h2><p class="none">%s</p>' % e(", ".join(v["unknown"]))
                if v["unknown"] else "")
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>host-headroom</title><style>%s</style></head><body><div class="wrap">'
-            '<h1>host-headroom %s · %s · %s</h1>'
+            '<header class="bar"><span class="brand">%s<span>host-headroom</span></span>'
+            '<span class="meta">%s · %s · %s</span></header>'
             '<div class="verdict %s"><b>%s</b>%s</div><div class="tiles">%s</div>'
             '<h2>Running now</h2>%s<h2>Problems (%d)</h2>%s%s<h2>OK</h2><div class="oks">%s</div>'
             '<p class="foot">Commands are printed for you to run; host-headroom never runs them.</p>'
             '</div><script>%s</script></body></html>\n') % (
-        _CSS, e(VERSION), e(r["env"]["label"]), e(_when(r)), vclass, e(head[0]),
+        _CSS, _MARK, e(VERSION), e(r["env"]["label"]), e(_when(r)), vclass, e(head[0]),
         "".join("<p>%s</p>" % e(x.strip()) for x in head[1:]), "".join(gauges),
         table, len(bad), todo, unknown, oks, _JS)
 

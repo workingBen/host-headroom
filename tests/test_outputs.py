@@ -81,7 +81,8 @@ class TextOutput(unittest.TestCase):
         r = readings(MacProbe(), cfg(), cache={}, now=NOW)
         t = render_text(r)
         lines = t.splitlines()
-        self.assertRegex(lines[0], r"^host-headroom 1\.0 · Mac, 8 GB · "
+        self.assertTrue(lines[0].startswith("host-headroom %s · " % host_headroom.VERSION))
+        self.assertRegex(lines[0], r"^host-headroom \d+\.\d+\.\d+ · Mac, 8 GB · "
                          r"[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M$")
         self.assertEqual(lines[1], "")
         self.assertRegex(lines[2], r"^(ROOM FOR \d|ROOM IF YOU FREE [\d.]+ GB|NO ROOM)")
@@ -142,6 +143,23 @@ class TextOutput(unittest.TestCase):
         t = render_text(r)
         self.assertIn("\nNO ROOM\n", t)
         self.assertRegex(t, r"\nCouldn't check: .*Stuck test runs")
+
+
+    def test_text_and_html_show_the_same_version(self):
+        r = readings(MacProbe(), cfg(), cache={}, now=NOW)
+        self.assertIn("host-headroom %s · " % host_headroom.VERSION, render_text(r))
+        self.assertIn('<span class="meta">%s · ' % host_headroom.VERSION,
+                      host_headroom.render_html(r))
+
+    def test_room_if_says_how_many_fit_after_the_fix(self):
+        r = readings(MacProbe(), cfg(), cache={}, now=NOW)
+        v = r["verdict"]
+        if v["kind"] != "room_if":
+            self.skipTest("fixture verdict is %s" % v["kind"])
+        n = v["fits_after"]
+        self.assertGreaterEqual(n, 1)
+        self.assertIn("\n  %d more %s after: " % (n, "agent fits" if n == 1 else "agents fit"),
+                      render_text(r))
 
 
 class JsonOutput(unittest.TestCase):
@@ -382,6 +400,54 @@ class Html(unittest.TestCase):
         self.assertNotRegex(page, r"(src|href)=\"https?:")
         self.assertLess(page.index("class=\"verdict"), page.index("<h2>Running now"))
         self.assertIn("kill 400", page)
+
+    def page(self):
+        probe = MacProbe()
+        big = os.path.join(tempfile.mkdtemp(), "big")
+        with open(big, "w") as f:
+            f.write("x" * 100)
+        c = cfg(watch=[{"label": "Cache", "paths": [big], "warn": "1B", "red": "1GB",
+                        "fix": "Empty it.", "cmd": "rm -rf cache"}])
+        return render_html(readings(probe, c, cache={}, now=NOW))
+
+    def test_header_has_ceiling_mark_wordmark_and_meta(self):
+        page = self.page()
+        header = re.search(r'<header class="bar">(.*?)</header>', page, re.S)
+        self.assertIsNotNone(header)
+        self.assertRegex(header[1], r'<span class="brand"><svg class="mk"[^>]*aria-hidden="true"')
+        self.assertIn('M6 7 H58', header[1])           # the Ceiling line
+        self.assertIn("host-headroom</span>", header[1])
+        self.assertRegex(header[1], r'<span class="meta">1\.0\.\d+ · ')
+        self.assertNotIn("<h1>", page)
+
+    def test_main_numbers_carry_their_state(self):
+        page = self.page()
+        values = re.findall(r'<div class="v ([a-z]+)">', page)
+        self.assertEqual(len(values), 3)
+        self.assertTrue(set(values) <= {"ok", "warn", "red", "unknown"})
+        for st in ("ok", "warn", "red", "unknown"):
+            self.assertRegex(page, r"\.v\.%s\{color:var\(--%s\)\}" % (st, st))
+
+    def test_problem_rows_keep_left_bar_and_gain_an_icon(self):
+        page = self.page()
+        rows = re.findall(r'<div class="todo (red|warn)"><b><svg class="ic"', page)
+        self.assertTrue(rows)
+        self.assertEqual(len(rows), page.count('<div class="todo '))
+        self.assertRegex(page, r"\.todo\{border-left:5px solid")
+        self.assertNotRegex(page, r"[\U0001F300-\U0001FAFF☀-➿]")  # no emoji
+        self.assertRegex(page, r'<button type="button" class="cp" data-cmd="[^"]*"><svg class="ic"')
+
+    def test_labels_are_darker_and_heavier(self):
+        page = self.page()
+        self.assertRegex(page, r"\.k\{[^}]*font-weight:600[^}]*color:var\(--label\)")
+        self.assertRegex(page, r"h2\{[^}]*font-weight:700[^}]*color:var\(--label\)")
+        # a label token in light and both dark blocks, darker than --muted
+        self.assertEqual(len(re.findall(r"--label:#[0-9a-f]{6}", page)), 3)
+        self.assertIn("--label:#36423f", page)
+
+    def test_no_colored_rules_between_the_cards(self):
+        page = self.page()
+        self.assertNotRegex(page, r"\.tile[^{]*\{[^}]*border-top")
 
 
 class Cli(unittest.TestCase):

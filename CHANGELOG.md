@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- "Room if you free X GB" now says how many agents fit once you do ("3 more agents fit after: ..."); it always said 1 before. `--json` has the number as a new key, `verdict.fits_after` (0 unless the verdict is "room if"). The text output's first line shows the full version (1.0.4), the same as the dashboard.
+- The HTML dashboard (`--html`) has a new header with the host-headroom mark, colors its main numbers and verdict by state, adds line icons to problems, OK checks and Copy buttons, drops the colored rules above the memory, swap and disk tiles, and makes the tile and section labels darker and heavier.
+- An unknown check id in the config's `disabled` list is now an error (it used to be ignored silently, so a typo left the check on).
+- New README, with an animated sample of the verdict before and after a fix, and a docs site (`docs/`) built from `site-src/`.
+
 ## 1.0.4
 
 - On a Mac, available memory no longer counts inactive memory that isn't backed by files. That memory can only be compressed or swapped out, so counting it made host-headroom say "room" on a busy 8 GB Mac where one more agent pushed memory pressure to warning. Expect smaller (more honest) "room" numbers on Macs that have been running for a while.
