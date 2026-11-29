@@ -107,6 +107,14 @@ class TestConfig(unittest.TestCase):
         for r in cfg.roots:
             self.assertTrue(os.path.isdir(r))
 
+    def test_brief_always_is_a_boolean(self):
+        from host_headroom import _build
+        self.assertFalse(_build({}).brief_always)
+        self.assertTrue(_build({"brief_always": True}).brief_always)
+        self.assertTrue(_build(parse_toml_subset("brief_always = true\n")).brief_always)
+        with self.assertRaises(ConfigError):
+            _build({"brief_always": "yes"})
+
     def test_none_path_uses_env_var(self):
         p = write('mem_floor_pct = 22\n')
         old = os.environ.get("HOST_HEADROOM_CONFIG")

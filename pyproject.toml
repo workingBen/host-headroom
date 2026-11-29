@@ -4,11 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "host-headroom"
-version = "1.0.5"
+version = "1.1.0"
 description = "Is there room for another AI coding agent on this machine? Read-only."
 requires-python = ">=3.9"
 license = { text = "MIT" }
+readme = "README.md"
+keywords = ["ai-agents", "claude-code", "developer-tools", "memory", "disk-space", "worktrees"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://workingben.github.io/host-headroom/"
+Source = "https://github.com/workingBen/host-headroom"
+Changelog = "https://github.com/workingBen/host-headroom/blob/main/CHANGELOG.md"
 
 [project.scripts]
 host-headroom = "host_headroom:main"

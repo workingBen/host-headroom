@@ -123,6 +123,12 @@ def _readings(root, probe, *, disk_free, now, cache):
         hh.disk_free, hh._disk_total = real_free, real_total
 
 
+# The version the README/site pictures (GIFs, hero video, SVGs) were recorded
+# at. A release that doesn't change `host-headroom` or `--html` output keeps
+# it, so the pictures stay true without re-recording; bump it on a re-shoot.
+SHOT_VERSION = "1.0.5"
+
+
 def _shown(value, root):
     """The temporary folder reads as /Users/alex/code, in text or nested readings."""
     if isinstance(value, str):
@@ -136,6 +142,14 @@ def _shown(value, root):
 
 def capture_readings():
     """[readings at each step of STEPS], as host-headroom --json would print them."""
+    old_version, hh.VERSION = hh.VERSION, SHOT_VERSION
+    try:
+        return _capture_readings()
+    finally:
+        hh.VERSION = old_version
+
+
+def _capture_readings():
     old_tz = os.environ.get("TZ")
     os.environ["TZ"] = TZ
     time.tzset()
@@ -187,7 +201,11 @@ def _both(render):
     os.environ["TZ"] = TZ        # render_text/render_html print local times
     time.tzset()
     try:
-        return [render(r) for r in capture_readings()]
+        old_version, hh.VERSION = hh.VERSION, SHOT_VERSION
+        try:
+            return [render(r) for r in capture_readings()]
+        finally:
+            hh.VERSION = old_version
     finally:
         if old_tz is None:
             os.environ.pop("TZ", None)
