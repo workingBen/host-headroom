@@ -50,6 +50,10 @@
 <li><a href="#leftovers">Render leftovers</a></li>
 <li><a href="#claude_scratch">Claude Code scratch</a></li>
 <li><a href="#agent_files">Agent files</a></li>
+<li><a href="#context_files">Instruction files</a></li>
+<li><a href="#dev_caches">Dev caches</a></li>
+<li><a href="#sandboxes">Daytona sandboxes</a></li>
+<li><a href="#open_prs">Open pull requests</a></li>
 </ul>
 </div></div>
 
@@ -230,6 +234,61 @@
       Lower Claude Code&#x27;s cleanupPeriodDays setting so old sessions are removed sooner.</code></pre></div>
 </div></section>
 
+<section class="check" id="context_files"><div class="wrap narrow">
+<h2>Instruction files <code>context_files</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>The files Claude Code loads into every session: each project&#x27;s memory index (MEMORY.md, cut off near 200 lines), ~/.claude/CLAUDE.md and the CLAUDE.md in each repo under your roots (over 20 KB).</dd></div>
+<div><dt>Why it matters</dt><dd>A memory index past its limit silently loses its newest entries, and a huge CLAUDE.md spends context on every turn.</dd></div>
+<div><dt>The fix</dt><dd>Change the file: archive finished memory entries into one line, or move detail into files that are read on demand. Warns at 180 lines or 20 KB (thresholds memory_index_lines and instructions_bytes). Skipped when there is no ~/.claude.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Instruction files        1 over the limit
+      -Users-alex-code-shop: MEMORY.md is 212 lines (Claude Code cuts it off near 200)
+      Archive finished entries into one line or move detail into the memory files.</code></pre></div>
+</div></section>
+
+<section class="check" id="dev_caches"><div class="wrap narrow">
+<h2>Dev caches <code>dev_caches</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Old Playwright browser revisions (the newest of each family is kept), and node_modules and Python virtualenvs inside stale worktrees and stale Claude Code scratch folders.</dd></div>
+<div><dt>Why it matters</dt><dd>Each is a full reinstall&#x27;s worth of disk that nothing will use again, and each can be rebuilt.</dd></div>
+<div><dt>The fix</dt><dd>Delete each leftover folder (rm -rf, one exact folder per line). Warns at 1 GB. Busy worktrees and the main checkout are never touched.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Dev caches               2.4 GB · 3 leftovers
+      3 leftovers: node_modules in wt-old (1.6 GB), Playwright chromium-1100 (0.6 GB), …
+      Delete what a newer install replaced; node_modules and virtualenvs can be rebuilt, old Playwright browsers re-download on demand.
+      $ rm -rf /Users/alex/code/wt-old/node_modules</code></pre></div>
+</div></section>
+
+<section class="check" id="sandboxes"><div class="wrap narrow">
+<h2>Daytona sandboxes <code>sandboxes</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Daytona sandboxes that are running, with their age and size. Off unless the config has cloud = [&quot;daytona&quot;]; needs the daytona CLI, logged in.</dd></div>
+<div><dt>Why it matters</dt><dd>A sandbox left started keeps billing and holding resources after the work is done.</dd></div>
+<div><dt>The fix</dt><dd>Delete the sandbox (daytona sandbox delete, with its id). Warns when one has been started more than 12 hours. Never part of --brief.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Daytona sandboxes        2 running · 1 over 12 h
+      running: dev (up 15 h, 4 vCPU/6 GiB RAM/7 GiB disk), scratch (up 2 h)
+      Delete sandboxes you are done with: dev.
+      $ daytona sandbox delete 3f9c1e2a --yes</code></pre></div>
+</div></section>
+
+<section class="check" id="open_prs"><div class="wrap narrow">
+<h2>Open pull requests <code>open_prs</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Your open GitHub pull requests, and the ones not updated for seven days or more. Off unless the config has cloud = [&quot;github&quot;]; needs gh, logged in.</dd></div>
+<div><dt>Why it matters</dt><dd>A pull request nobody is moving is finished work that never shipped, or a branch that will rot.</dd></div>
+<div><dt>The fix</dt><dd>No command: the links are listed so you can merge, close or update them. Never part of --brief.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Open pull requests      1 stale of 3 open
+      not updated for 7+ days: acme/shop#41 Add a gift card page (9 d)
+      Merge, close or update these pull requests:
+      https://github.com/acme/shop/pull/41</code></pre></div>
+</div></section>
+
 <section class="check" id="turning-off"><div class="wrap narrow">
 <h2>Turning a check off</h2>
 <p>Put its id in <code>disabled</code> in <code>~/.config/host-headroom/config.toml</code>. A watched folder is turned off as <code>watch:&lt;label&gt;</code>. An id it does not know is an error, so a typo never switches a check off quietly.</p>
@@ -239,7 +298,7 @@
 
 </main>
 <footer><div class="wrap">
-<span>host-headroom 1.1.0</span>
+<span>host-headroom 1.2.0</span>
 <a href="https://youtu.be/hDuvSGx0rGE">Watch the walkthrough</a>
 <a href="https://github.com/workingBen/host-headroom">Source on GitHub</a>
 <a href="https://github.com/workingBen/host-headroom/blob/main/CHANGELOG.md">Changelog</a>

@@ -138,6 +138,52 @@ CHECKS = {
                     "sessions are removed sooner.",
         "platforms": ALL,
     },
+    "context_files": {
+        "title": "Instruction files",
+        "what": "The files Claude Code loads into every session: each project's memory "
+                "index (MEMORY.md, cut off near 200 lines), ~/.claude/CLAUDE.md and the "
+                "CLAUDE.md in each repo under your roots (over 20 KB).",
+        "why_it_matters": "A memory index past its limit silently loses its newest "
+                          "entries, and a huge CLAUDE.md spends context on every turn.",
+        "fix_kind": "Change the file: archive finished memory entries into one line, or "
+                    "move detail into files that are read on demand. Warns at 180 lines "
+                    "or 20 KB (thresholds memory_index_lines and instructions_bytes). "
+                    "Skipped when there is no ~/.claude.",
+        "platforms": ALL,
+    },
+    "dev_caches": {
+        "title": "Dev caches",
+        "what": "Old Playwright browser revisions (the newest of each family is kept), "
+                "and node_modules and Python virtualenvs inside stale worktrees and "
+                "stale Claude Code scratch folders.",
+        "why_it_matters": "Each is a full reinstall's worth of disk that nothing will "
+                          "use again, and each can be rebuilt.",
+        "fix_kind": "Delete each leftover folder (rm -rf, one exact folder per line). "
+                    "Warns at 1 GB. Busy worktrees and the main checkout are never "
+                    "touched.",
+        "platforms": ALL,
+    },
+    "sandboxes": {
+        "title": "Daytona sandboxes",
+        "what": "Daytona sandboxes that are running, with their age and size. Off unless "
+                "the config has cloud = [\"daytona\"]; needs the daytona CLI, logged in.",
+        "why_it_matters": "A sandbox left started keeps billing and holding resources "
+                          "after the work is done.",
+        "fix_kind": "Delete the sandbox (daytona sandbox delete, with its id). Warns "
+                    "when one has been started more than 12 hours. Never part of --brief.",
+        "platforms": ALL,
+    },
+    "open_prs": {
+        "title": "Open pull requests",
+        "what": "Your open GitHub pull requests, and the ones not updated for seven days "
+                "or more. Off unless the config has cloud = [\"github\"]; needs gh, "
+                "logged in.",
+        "why_it_matters": "A pull request nobody is moving is finished work that never "
+                          "shipped, or a branch that will rot.",
+        "fix_kind": "No command: the links are listed so you can merge, close or update "
+                    "them. Never part of --brief.",
+        "platforms": ALL,
+    },
 }
 
 EXAMPLES = {
@@ -199,4 +245,24 @@ EXAMPLES = {
                    "    ~/.claude, ~/.codex and scratch folders hold 9.4 GB\n"
                    "    Lower Claude Code's cleanupPeriodDays setting so old sessions are "
                    "removed sooner.",
+    "context_files": "! Instruction files        1 over the limit\n"
+                     "    -Users-alex-code-shop: MEMORY.md is 212 lines (Claude Code cuts "
+                     "it off near 200)\n"
+                     "    Archive finished entries into one line or move detail into the "
+                     "memory files.",
+    "dev_caches": "! Dev caches               2.4 GB · 3 leftovers\n"
+                  "    3 leftovers: node_modules in wt-old (1.6 GB), Playwright "
+                  "chromium-1100 (0.6 GB), …\n"
+                  "    Delete what a newer install replaced; node_modules and "
+                  "virtualenvs can be rebuilt, old Playwright browsers re-download on "
+                  "demand.\n"
+                  "    $ rm -rf /Users/alex/code/wt-old/node_modules",
+    "sandboxes": "! Daytona sandboxes        2 running · 1 over 12 h\n"
+                 "    running: dev (up 15 h, 4 vCPU/6 GiB RAM/7 GiB disk), scratch (up 2 h)\n"
+                 "    Delete sandboxes you are done with: dev.\n"
+                 "    $ daytona sandbox delete 3f9c1e2a --yes",
+    "open_prs": "! Open pull requests      1 stale of 3 open\n"
+                "    not updated for 7+ days: acme/shop#41 Add a gift card page (9 d)\n"
+                "    Merge, close or update these pull requests:\n"
+                "    https://github.com/acme/shop/pull/41",
 }

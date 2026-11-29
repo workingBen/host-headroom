@@ -590,17 +590,21 @@ def find_agents(procs, agent_patterns, test_patterns,
 # keys, "basic"/'literal' strings, numbers, booleans, arrays, [table], [[array]]).
 DEFAULT_ROOTS = ["~/code", "~/src", "~/projects", "~/Developer"]
 DEFAULT_THRESHOLDS = {"stuck_test_secs": 2 * 3600, "server_secs": 12 * 3600,
-                      "log_bytes": 100 * MB, "worktree_stale_days": 7}
+                      "log_bytes": 100 * MB, "worktree_stale_days": 7,
+                      "memory_index_lines": 180, "instructions_bytes": 20 * 1024,
+                      "pr_stale_days": 7}
+_SIZE_THRESHOLDS = ("log_bytes", "instructions_bytes")
 _TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
              "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
-             "server_patterns", "agents", "thresholds", "watch", "brief_always"}
+             "server_patterns", "agents", "thresholds", "watch", "brief_always", "cloud"}
+_CLOUD = ("daytona", "github")
 _WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
 # Every check id `disabled` accepts (plus "watch:<label>" for a watched folder),
 # in report order.
 CHECK_IDS: tuple[str, ...] = (
     "memory", "stuck_tests", "suites_at_once", "servers", "orphans", "disk",
     "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "claude_scratch",
-    "agent_files")
+    "agent_files", "context_files", "dev_caches", "sandboxes", "open_prs")
 
 
 class ConfigError(Exception):
@@ -632,6 +636,7 @@ class Config:
     disk_floor: object  # int bytes, or None = use the environment default
     mem_floor_pct: int
     brief_always: bool = False  # --brief prints memory + disk even when all is well
+    cloud: list = dataclasses.field(default_factory=list)  # opt-in: "daytona", "github"
 
 
 _UNITS = {"B": 1, "KB": 1024, "MB": MB, "GB": GB, "TB": 1024 * GB}
@@ -874,8 +879,9 @@ def _build(data):
     for k, v in _table(data, "thresholds").items():
         if k not in DEFAULT_THRESHOLDS:
             raise ConfigError("thresholds: unknown key %r" % k)
-        _expect(_is_int(v) or k == "log_bytes", "thresholds." + k, "an integer")
-        thresholds[k] = parse_size(v, "thresholds.log_bytes") if k == "log_bytes" else v
+        size = k in _SIZE_THRESHOLDS
+        _expect(_is_int(v) or size, "thresholds." + k, "an integer")
+        thresholds[k] = parse_size(v, "thresholds." + k) if size else v
     agents = dict(DEFAULT_AGENT_PATTERNS)
     for name, rx in _table(data, "agents").items():
         agents[name] = _regexes([rx] if isinstance(rx, str) else rx,
@@ -885,6 +891,9 @@ def _build(data):
             "a percentage from 0 to 100")
     always = data.get("brief_always", False)
     _expect(isinstance(always, bool), "brief_always", "true or false")
+    cloud = _str_list(data["cloud"], "cloud") if "cloud" in data else []
+    for c in cloud:
+        _expect(c in _CLOUD, "cloud", "a list of %s" % " and/or ".join(map(repr, _CLOUD)))
     raw_watch = data.get("watch", [])
     _expect(isinstance(raw_watch, list), "watch", "[[watch]] tables")
     patterns = {}
@@ -903,7 +912,7 @@ def _build(data):
         tests_default=parse_size(data.get("tests_default", "3GB"), "tests_default"),
         disk_floor=(parse_size(data["disk_floor"], "disk_floor")
                     if "disk_floor" in data else None),
-        mem_floor_pct=pct, brief_always=always)
+        mem_floor_pct=pct, brief_always=always, cloud=cloud)
 
 
 def load_config(path=None):
@@ -1409,6 +1418,8 @@ class Worktree:
     clean: bool
     stale: bool
     repo: str = ""
+    unpushed: "int | None" = None   # commits on no remote; None = couldn't tell
+    dirty: "bool | None" = None     # uncommitted changes to tracked files
     _sizes: dict = dataclasses.field(default_factory=dict, repr=False)
 
     def _measure(self, key, path):
@@ -1470,6 +1481,27 @@ def _default_branch(probe, repo):
     return None
 
 
+def _unpushed(probe, path, has_remote):
+    """Commits in a worktree that exist on no remote, or None if git can't say.
+
+    With an upstream, compare by patch (`git cherry`, "+" lines), so a rebase
+    or amend that was pushed does not look unpushed. With none, or one that is
+    gone, count commits reachable from no remote branch. A repo with no remote
+    at all has nothing to push to, so it is not reported.
+    """
+    if not has_remote:
+        return None
+    up = probe.run(["git", "--no-optional-locks", "-C", path, "rev-parse",
+                    "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    if up and up.strip():
+        text = probe.run(["git", "--no-optional-locks", "-C", path, "cherry", "@{u}", "HEAD"])
+        if text is not None:
+            return sum(1 for ln in text.splitlines() if ln.startswith("+"))
+    text = probe.run(["git", "--no-optional-locks", "-C", path, "rev-list", "--count",
+                      "HEAD", "--not", "--remotes"])
+    return int(text) if text and text.strip().isdigit() else None
+
+
 def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
     """Linked worktrees under roots with a verdict; None if git can't list them."""
     now = time.time() if now is None else now
@@ -1481,6 +1513,7 @@ def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
         default = _default_branch(probe, repo)
         merged_out = probe.run(["git", "-C", repo, "branch", "--merged", default]) if default else None
         merged_set = {ln.strip().lstrip("*+ ").strip() for ln in (merged_out or "").splitlines()}
+        has_remote = bool((probe.run(["git", "-C", repo, "remote"]) or "").strip())
         for block in text.strip().split("\n\n")[1:]:
             info = dict(ln.partition(" ")[::2] for ln in block.splitlines())
             path = info.get("worktree")
@@ -1497,8 +1530,11 @@ def list_worktrees(probe, roots, procs=(), stale_days=7, now=None):
             clean = status is not None and status.strip() == ""
             stale = (known and merged and clean and not busy
                      and now - last >= stale_days * 86400)
-            out.append(Worktree(path, branch, busy, last,
-                                merged, clean, stale, repo))
+            tracked = probe.run(["git", "--no-optional-locks", "-C", path, "status",
+                                 "--porcelain", "--untracked-files=no"])
+            out.append(Worktree(path, branch, busy, last, merged, clean, stale, repo,
+                                _unpushed(probe, path, has_remote),
+                                None if tracked is None else tracked.strip() != ""))
     return out
 
 
@@ -1510,31 +1546,70 @@ def _stale_value(names):
     return "%d stale · %s" % (len(names), shown)
 
 
-def check_worktrees(probe, cfg, procs, wts=None):
+def _ago(secs):
+    """"3 days", "4 weeks", "2 months": how long ago, in one coarse unit."""
+    days = int(secs // 86400)
+    if days < 1:
+        return "under a day" if secs < 7200 else "%d hours" % (secs // 3600)
+    if days < 14:
+        return "%d day%s" % (days, "" if days == 1 else "s")
+    if days < 60:
+        return "%d weeks" % (days // 7)
+    return "%d months" % (days // 30)
+
+
+def _unsaved(w, days, now):
+    """What an idle worktree holds that exists nowhere else, as a phrase; "" if
+    nothing is at risk. Busy or recently touched work is somebody's current job."""
+    if w.busy or now - w.last_edit < days * 86400:
+        return ""
+    bits = []
+    if w.unpushed:
+        bits.append("%d commit%s never pushed" % (w.unpushed, "" if w.unpushed == 1 else "s"))
+    if w.dirty:
+        bits.append("uncommitted changes, last touched %s ago" % _ago(now - w.last_edit))
+    return "; ".join(bits)
+
+
+def check_worktrees(probe, cfg, procs, wts=None, now=None):
     """wts: an already-made list_worktrees() result, so a full run lists once."""
+    now = time.time() if now is None else now
     days = cfg.thresholds["worktree_stale_days"]
     if not cfg.roots:
         return _no_roots("worktrees", "Old worktrees")
     if wts is None:
-        wts = list_worktrees(probe, cfg.roots, procs, days)
+        wts = list_worktrees(probe, cfg.roots, procs, days, now)
     if wts is None:
         return _unknown("worktrees", "Old worktrees", "git worktree", "disk")
     if wts and not _cwds_known(procs, probe):
         return _unknown("worktrees", "Old worktrees",
                         "which processes are in each worktree (lsof)", "disk")
-    stale = [w for w in wts if w.stale]
-    if not stale:
+    unsaved = [(w, _unsaved(w, days, now)) for w in wts]
+    unsaved = [(w, what) for w, what in unsaved if what]
+    risky = {w.path for w, _ in unsaved}
+    stale = [w for w in wts if w.stale and w.path not in risky]
+    if not stale and not unsaved:
         return Check("worktrees", "Old worktrees", "disk", "ok",
                      "%d worktrees" % len(wts), "none are merged, clean and idle %d+ days" % days)
-    names = ", ".join("%s (merged, clean, idle %d+ days)" % (os.path.basename(w.path), days)
-                      for w in stale)
-    return Check("worktrees", "Old worktrees", "disk", "warn",
-                 _stale_value([os.path.basename(w.path) for w in stale]),
-                 "safe to remove: " + names,
-                 "Remove worktrees whose branch is merged and that have no changes.",
-                 "\n".join("git -C %s worktree remove %s" % (shlex.quote(w.repo), shlex.quote(w.path))
-                           for w in stale),
-                 sum(w.size for w in stale), "disk")
+    value, why, fix, cmd = [], [], [], ""
+    if stale:
+        value.append(_stale_value([os.path.basename(w.path) for w in stale]))
+        why.append("safe to remove: " + ", ".join(
+            "%s (merged, clean, idle %d+ days)" % (os.path.basename(w.path), days) for w in stale))
+        fix.append("Remove worktrees whose branch is merged and that have no changes.")
+        cmd = "\n".join("git -C %s worktree remove %s" % (shlex.quote(w.repo), shlex.quote(w.path))
+                        for w in stale)
+    if unsaved:
+        names = [os.path.basename(w.path) for w, _ in unsaved]
+        shown = ", ".join(names[:4]) + (" and %d more" % (len(names) - 4) if len(names) > 4 else "")
+        value.append("%d unsaved · %s" % (len(names), shown))
+        why.append("idle %d+ days with work that exists nowhere else" % days)
+        fix += ["%s: %s" % (os.path.basename(w.path), what) for w, what in unsaved]
+        fix.append("Push the branch and open a PR, or review the changes. Nothing here "
+                   "is safe to remove.")
+    return Check("worktrees", "Old worktrees", "disk", "warn", "; ".join(value),
+                 "; ".join(why), "\n".join(fix), cmd,
+                 sum(w.size for w in stale) if stale else 0, "disk" if stale else "")
 
 
 def _no_roots(cid, name):
@@ -1833,20 +1908,15 @@ def _scan_tree(path):
     return total, newest, partial
 
 
-def check_claude_scratch(probe, root=None, now=None):
-    """Claude Code scratch (root/<project>/<session>/): its size, and the
-    session folders where nothing changed in 36 h, each with its own rm."""
-    root = root or probe.claude_scratch_root()
-    now = time.time() if now is None else now
-    name = "Claude Code scratch"
-    if not os.path.isdir(root) or os.path.islink(root):
-        return Check("claude_scratch", name, "disk", "ok", "none",
-                     "no Claude Code scratch folder at %s" % root)
+def _scratch_scan(root, now):
+    """(total bytes, partial, stale) for a Claude Code scratch root, where stale
+    is [(bytes, path)] of session folders unchanged for 36 h; None if the root
+    can't be listed."""
     total, partial, stale = 0, False, []
     try:
         projects = sorted(os.scandir(root), key=lambda e: e.name)
     except OSError:
-        return _unknown("claude_scratch", name, "Claude Code scratch (%s)" % root, "disk")
+        return None
     for proj in projects:
         try:
             is_dir = proj.is_dir(follow_symlinks=False)
@@ -1866,6 +1936,22 @@ def check_claude_scratch(probe, root=None, now=None):
                     and now - newest >= SCRATCH_STALE_SECS):
                 stale.append((n, sess.path))
     stale.sort(key=lambda t: (-t[0], t[1]))
+    return total, partial, stale
+
+
+def check_claude_scratch(probe, root=None, now=None):
+    """Claude Code scratch (root/<project>/<session>/): its size, and the
+    session folders where nothing changed in 36 h, each with its own rm."""
+    root = root or probe.claude_scratch_root()
+    now = time.time() if now is None else now
+    name = "Claude Code scratch"
+    if not os.path.isdir(root) or os.path.islink(root):
+        return Check("claude_scratch", name, "disk", "ok", "none",
+                     "no Claude Code scratch folder at %s" % root)
+    scan = _scratch_scan(root, now)
+    if scan is None:
+        return _unknown("claude_scratch", name, "Claude Code scratch (%s)" % root, "disk")
+    total, partial, stale = scan
     stale_total = sum(n for n, _ in stale)
     note = " (some folders couldn't be read)" if partial else ""
     why = "%s holds %s GB%s" % (root, _gb1(total), note)
@@ -1902,6 +1988,270 @@ def check_agent_files(scratch_root=None):
                  "~/.claude, ~/.codex and scratch folders hold %s GB%s" % (_gb1(total), note),
                  "Lower Claude Code's cleanupPeriodDays setting so old sessions are removed sooner."
                  if status == "warn" else "", sizes=[("Agent files", total)])
+
+
+def _dev_dirs(top):
+    """Folders under top that are reinstallable: node_modules, and any folder
+    holding a pyvenv.cfg (a Python virtualenv). Never follows symlinks, never
+    looks inside .git or inside a folder it already named."""
+    found, stack = [], [top]
+    while stack:
+        here = stack.pop()
+        try:
+            with os.scandir(here) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if not e.is_dir(follow_symlinks=False) or e.name == ".git":
+                    continue
+            except OSError:
+                continue
+            if e.name == "node_modules" or os.path.isfile(os.path.join(e.path, "pyvenv.cfg")):
+                found.append(e.path)
+            else:
+                stack.append(e.path)
+    return found
+
+
+def _playwright_dir(probe):
+    custom = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if custom and custom != "0":
+        return os.path.expanduser(custom)
+    home = os.path.expanduser("~")
+    return os.path.join(home, "Library/Caches/ms-playwright" if probe.platform == "darwin"
+                        else ".cache/ms-playwright")
+
+
+_PW_ENTRY = re.compile(r"^([a-z][a-z_]*)-(\d+)$")
+DEV_CACHES_WARN_BYTES = GB
+
+
+def _old_playwright(probe):
+    """Paths of Playwright browser folders that a newer revision of the same
+    family (chromium, firefox, webkit, ...) has replaced."""
+    base = _playwright_dir(probe)
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return []
+    best = {}
+    for n in names:
+        m = _PW_ENTRY.match(n)
+        if m:
+            best[m.group(1)] = max(best.get(m.group(1), 0), int(m.group(2)))
+    return sorted(os.path.join(base, n) for n in names
+                  if _PW_ENTRY.match(n) and int(_PW_ENTRY.match(n).group(2))
+                  < best[_PW_ENTRY.match(n).group(1)])
+
+
+def check_dev_caches(probe, cfg, wts, scratch_root=None, now=None):
+    """Reinstallable weight: old Playwright browser revisions, and node_modules
+    and Python virtualenvs inside stale worktrees and stale Claude Code scratch
+    folders. Each is named with its own rm. wts: list_worktrees() result, or
+    None when it couldn't be made (the worktree part is skipped)."""
+    now = time.time() if now is None else now
+    name = "Dev caches"
+    items = [(p, "Playwright " + os.path.basename(p)) for p in _old_playwright(probe)]
+    for w in wts or []:
+        if w.stale and not w.busy:
+            items += [(p, "%s in %s" % (os.path.relpath(p, w.path), os.path.basename(w.path)))
+                      for p in _dev_dirs(w.path)]
+    root = scratch_root or probe.claude_scratch_root()
+    scan = _scratch_scan(root, now) if os.path.isdir(root) and not os.path.islink(root) else None
+    for _, sess in (scan[2] if scan else []):
+        items += [(p, "%s in scratch %s" % (os.path.relpath(p, sess), os.path.relpath(sess, root)))
+                  for p in _dev_dirs(sess)]
+    sized, partial = [], False
+    for path, label in items:
+        n, part = size_of([path])
+        sized.append((n, path, label))
+        partial = partial or part
+    sized.sort(key=lambda t: (-t[0], t[1]))
+    total = sum(n for n, _, _ in sized)
+    if not sized:
+        return Check("dev_caches", name, "disk", "ok", "none",
+                     "no old Playwright browsers, and no installs in stale worktrees or scratch",
+                     sizes=[(name, 0)])
+    why = "%d leftover%s: " % (len(sized), "" if len(sized) == 1 else "s") + ", ".join(
+        "%s (%s GB)" % (label, _gb1(n)) for n, _, label in sized[:5])
+    if len(sized) > 5:
+        why += ", +%d more" % (len(sized) - 5)
+    if partial:
+        why += " (some folders couldn't be read)"
+    status = "warn" if total >= DEV_CACHES_WARN_BYTES else "ok"
+    value = "%s GB · %d leftover%s" % (_gb1(total), len(sized), "" if len(sized) == 1 else "s")
+    if status != "warn":
+        return Check("dev_caches", name, "disk", status, value, why, sizes=[(name, total)])
+    return Check("dev_caches", name, "disk", status, value, why,
+                 "Delete what a newer install replaced; node_modules and virtualenvs "
+                 "can be rebuilt, old Playwright browsers re-download on demand.",
+                 "\n".join("rm -rf " + shlex.quote(p) for _, p, _ in sized),
+                 total, "disk", sizes=[(name, total)])
+
+
+def _read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def check_context_files(cfg):
+    """Instruction files that load into every session. Claude Code reads only
+    the first ~200 lines of a memory index (MEMORY.md), and a big CLAUDE.md
+    costs context on every turn. None when there is no ~/.claude."""
+    home = os.path.expanduser("~")
+    claude = os.path.join(home, ".claude")
+    if not os.path.isdir(claude):
+        return None
+    max_lines = cfg.thresholds["memory_index_lines"]
+    max_bytes = cfg.thresholds["instructions_bytes"]
+    over, count = [], 0
+    for path in sorted(glob.glob(os.path.join(glob.escape(claude), "projects", "*",
+                                              "memory", "MEMORY.md"))):
+        text = _read_text(path)
+        if text is None:
+            continue
+        count += 1
+        n = len(text.splitlines())
+        if n >= max_lines:
+            project = os.path.basename(os.path.dirname(os.path.dirname(path)))
+            over.append("%s: MEMORY.md is %d lines (Claude Code cuts it off near 200)"
+                        % (project, n))
+    files = [(os.path.join(claude, "CLAUDE.md"), "~/.claude/CLAUDE.md")]
+    files += [(os.path.join(r, "CLAUDE.md"), "%s/CLAUDE.md" % os.path.basename(r))
+              for r in _repos(cfg.roots)]
+    for path, label in files:
+        try:
+            size = os.stat(path).st_size
+        except OSError:
+            continue
+        count += 1
+        if size > max_bytes:
+            over.append("%s is %.1f KB and loads into every session" % (label, size / 1024))
+    if not over:
+        return Check("context_files", "Instruction files", "now", "ok",
+                     "%d files" % count, "%d instruction files, none over the limits" % count)
+    memory = any("MEMORY.md" in o for o in over)
+    fix = []
+    if memory:
+        fix.append("Archive finished entries into one line or move detail into the "
+                   "memory files.")
+    if any("CLAUDE.md" in o for o in over):
+        fix.append("Trim CLAUDE.md to what is needed before a task starts; move the rest "
+                   "into files that are read on demand.")
+    return Check("context_files", "Instruction files", "now", "warn",
+                 "%d over the limit" % len(over), "; ".join(over), "\n".join(fix))
+
+
+def _iso_age(text, now):
+    """Seconds since an ISO-8601 timestamp, or None if it can't be read."""
+    try:
+        when = datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return now - when.timestamp()
+
+
+CLOUD_TIMEOUT = 15
+SANDBOX_WARN_SECS = 12 * 3600
+
+
+def _cloud_unknown(cid, name, why):
+    return Check(cid, name, "now", "unknown", "unknown", "couldn't check: " + why)
+
+
+def _json_or_none(text):
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_sandboxes(probe, now=None):
+    """Daytona sandboxes that are running (opt-in: config cloud = ["daytona"]).
+    Warns when one has been started for more than 12 hours."""
+    now = time.time() if now is None else now
+    name = "Daytona sandboxes"
+    if not probe.which("daytona"):
+        return _cloud_unknown("sandboxes", name, "the daytona CLI isn't installed")
+    out = probe.run(["daytona", "sandbox", "list", "-o", "json"], timeout=CLOUD_TIMEOUT)
+    if out is None:
+        return _cloud_unknown("sandboxes", name,
+                              "`daytona sandbox list` failed (not logged in? run `daytona login`)")
+    data = _json_or_none(out)
+    items = data.get("items") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return _cloud_unknown("sandboxes", name, "`daytona sandbox list` gave output I can't read")
+    running = [s for s in items if isinstance(s, dict)
+               and str(s.get("state", "")).lower() in ("started", "running")]
+    if not running:
+        return Check("sandboxes", name, "now", "ok", "none running",
+                     "no Daytona sandbox is running")
+    lines, old = [], []
+    for s in running:
+        sid = str(s.get("id", "?"))
+        age = _iso_age(s.get("updatedAt") or s.get("createdAt"), now)
+        spec = "/".join(p for p in (
+            "%s vCPU" % s["cpu"] if s.get("cpu") else "",
+            "%s GiB RAM" % s["memory"] if s.get("memory") else "",
+            "%s GiB disk" % s["disk"] if s.get("disk") else "") if p)
+        lines.append("%s (up %s%s)" % (s.get("name") or sid,
+                                       _words(age) if age is not None else "?",
+                                       ", " + spec if spec else ""))
+        if age is not None and age >= SANDBOX_WARN_SECS:
+            old.append((s.get("name") or sid, sid))
+    why = "running: " + ", ".join(lines)
+    if not old:
+        return Check("sandboxes", name, "now", "ok", "%d running" % len(running), why)
+    return Check("sandboxes", name, "now", "warn",
+                 "%d running · %d over 12 h" % (len(running), len(old)), why,
+                 "Delete sandboxes you are done with: " + ", ".join(n for n, _ in old) + ".",
+                 "\n".join("daytona sandbox delete %s --yes" % shlex.quote(i) for _, i in old))
+
+
+def check_open_prs(probe, cfg, now=None):
+    """Your open GitHub pull requests (opt-in: config cloud = ["github"]); warns
+    on any not updated for pr_stale_days. Lists URLs; there is nothing to run."""
+    now = time.time() if now is None else now
+    name = "Open pull requests"
+    days = cfg.thresholds["pr_stale_days"]
+    if not probe.which("gh"):
+        return _cloud_unknown("open_prs", name, "gh isn't installed")
+    out = probe.run(["gh", "search", "prs", "--author", "@me", "--state", "open", "--json",
+                     "repository,number,title,updatedAt", "--limit", "50"],
+                    timeout=CLOUD_TIMEOUT)
+    if out is None:
+        return _cloud_unknown("open_prs", name,
+                              "`gh search prs` failed (not logged in? run `gh auth login`)")
+    prs = _json_or_none(out)
+    if not isinstance(prs, list):
+        return _cloud_unknown("open_prs", name, "`gh search prs` gave output I can't read")
+    if not prs:
+        return Check("open_prs", name, "now", "ok", "none open", "no open pull requests")
+    stale = []
+    for p in prs:
+        if not isinstance(p, dict):
+            continue
+        age = _iso_age(p.get("updatedAt"), now)
+        if age is not None and age >= days * 86400:
+            repo = (p.get("repository") or {}).get("nameWithOwner", "?")
+            stale.append((age, repo, p.get("number"), str(p.get("title", ""))))
+    if not stale:
+        return Check("open_prs", name, "now", "ok", "%d open" % len(prs),
+                     "none untouched for %d+ days" % days)
+    stale.sort(key=lambda t: -t[0])
+    return Check("open_prs", name, "now", "warn",
+                 "%d stale of %d open" % (len(stale), len(prs)),
+                 "not updated for %d+ days: " % days + "; ".join(
+                     "%s#%s %s (%s)" % (r, n, t, _words(a)) for a, r, n, t in stale[:5]),
+                 "Merge, close or update these pull requests:\n" + "\n".join(
+                     "https://github.com/%s/pull/%s" % (r, n) for _, r, n, _ in stale))
 
 
 def check_watches(cfg):
@@ -2132,7 +2482,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CACHE_FRESH_SECS = 30 * 60
 
 
@@ -2197,7 +2547,8 @@ def _agent_dict(a):
 def _worktree_dict(w):
     d = {"path": w.path, "branch": w.branch, "busy": [p.pid for p in w.busy],
          "last_edit": w.last_edit, "merged": w.merged, "clean": w.clean,
-         "stale": bool(w.stale), "repo": w.repo}
+         "stale": bool(w.stale), "repo": w.repo,
+         "unpushed": w.unpushed, "uncommitted": w.dirty}
     if w.stale:
         d["size"] = w.size
     return d
@@ -2243,7 +2594,7 @@ def readings(probe, cfg, cache=None, now=None):
         ("servers", lambda: check_servers(probe, procs, cfg)),
         ("orphans", lambda: check_orphans(procs, agents, cfg)),
         ("disk", lambda: check_disk(probe, env, cfg)),
-        ("worktrees", lambda: check_worktrees(probe, cfg, procs, wts)),
+        ("worktrees", lambda: check_worktrees(probe, cfg, procs, wts, now)),
         ("logs", lambda: check_logs(cfg)),
         ("test_dbs", lambda: check_test_dbs(probe, cfg, wts) if _on(cfg, "worktrees")
          else check_test_dbs(probe, cfg)),
@@ -2251,7 +2602,14 @@ def readings(probe, cfg, cache=None, now=None):
         ("leftovers", lambda: check_leftovers(probe)),
         ("claude_scratch", lambda: check_claude_scratch(probe)),
         ("agent_files", lambda: check_agent_files(probe.claude_scratch_root())),
+        ("context_files", lambda: check_context_files(cfg)),
+        ("dev_caches", lambda: check_dev_caches(probe, cfg, wts if _on(cfg, "worktrees") else None,
+                                                now=now)),
     ]
+    if "daytona" in cfg.cloud:
+        makers.append(("sandboxes", lambda: check_sandboxes(probe, now)))
+    if "github" in cfg.cloud:
+        makers.append(("open_prs", lambda: check_open_prs(probe, cfg, now)))
     if not procs:                # ps always lists itself: [] means ps failed
         for i, (cid, _) in enumerate(makers):
             if cid in _PS_CHECKS:
@@ -2309,7 +2667,8 @@ _FIX_PHRASE = {"chrome_copies": "delete the leftover Chrome copies",
                "orphans": "stop the orphaned processes",
                "worktrees": "remove the stale worktrees", "logs": "empty the big logs",
                "leftovers": "delete the render leftovers",
-               "claude_scratch": "delete the stale Claude Code scratch folders"}
+               "claude_scratch": "delete the stale Claude Code scratch folders",
+               "dev_caches": "delete the old dev caches"}
 
 
 def _when(r):
