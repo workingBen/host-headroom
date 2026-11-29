@@ -15,7 +15,7 @@ This plugin ships its own copy of the command, so nothing else needs installing.
 - For a shareable page, run `host-headroom --html <file>`. Open or publish the page only when the user asks, because it lists process names and paths.
 - For machine-readable output, run `host-headroom --json`.
 
-If `python3` is missing, tell the user to install Python 3.9 or newer. To use the command outside Claude Code, they can install it with `pipx install git+https://github.com/workingBen/host-headroom`.
+If `python3` is missing, tell the user to install Python 3.9 or newer. To use the command outside Claude Code, they can install it with `pipx install host-headroom`.
 
 ## Reporting
 

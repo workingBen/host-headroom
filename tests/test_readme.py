@@ -66,7 +66,7 @@ class ReadmeTest(unittest.TestCase):
         name = re.search(r'^name\s*=\s*"([^"]+)"', pyproject, re.M).group(1)
         self.assertIn("/plugin marketplace add workingBen/%s\n" % owner, self.text)
         self.assertIn("/plugin install %s@%s\n" % (plugin, owner), self.text)
-        self.assertIn("pipx install git+https://github.com/workingBen/%s\n" % name, self.text)
+        self.assertIn("pipx install %s\n" % name, self.text)
 
     def test_results_table_matches_export(self):
         self.assertEqual(site_build.update_readme(self.text, self.data), self.text,
