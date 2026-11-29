@@ -3,7 +3,7 @@
 <h1>Is there room for one more agent?</h1>
 </div><div>
 <p class="lede">host-headroom checks your machine and answers in one line: <b>room for N</b>, <b>room if you free X GB</b>, or <b>no room</b>. It names exactly why and prints the command that fixes it.</p>
-<div class="cmd"><code id="install-cmd">pipx install git+https://github.com/workingBen/host-headroom</code><button class="copy" type="button" data-copy="install-cmd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span></button></div>
+<div class="cmd"><code id="install-cmd">pipx install host-headroom</code><button class="copy" type="button" data-copy="install-cmd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span></button></div>
 <a class="alt" href="#install">Or add it to Claude Code <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
 <ul class="facts"><li>Read-only</li><li>One Python file, no dependencies</li><li>macOS, Linux, containers</li></ul>
 </div>
@@ -122,8 +122,8 @@ $check_groups
 <p class="intro">Python 3.9 or newer. Nothing else.</p>
 <div class="install">
 <div><h3>With pipx</h3>
-<pre><code>pipx install git+https://github.com/workingBen/host-headroom</code></pre>
-<p class="note">That works once the repository is public. Until then, clone it and run <code>pipx install .</code> from the clone.</p></div>
+<pre><code>pipx install host-headroom</code></pre>
+<p class="note">Or <code>pip install host-headroom</code>. It is on <a href="https://pypi.org/project/host-headroom/">PyPI</a>.</p></div>
 <div><h3>As a single file</h3>
 <pre><code>mkdir -p ~/.local/bin
 cp host_headroom.py ~/.local/bin/host-headroom

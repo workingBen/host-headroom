@@ -27,7 +27,7 @@
 ## Quick start
 
 ```
-pipx install git+https://github.com/workingBen/host-headroom
+pipx install host-headroom
 host-headroom
 ```
 
