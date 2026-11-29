@@ -32,7 +32,7 @@ esac
 
 if ! command -v host-headroom >/dev/null 2>&1; then
   echo "wt-headroom: host-headroom is not on your PATH." >&2
-  echo "Install it with: pipx install git+https://github.com/workingBen/host-headroom" >&2
+  echo "Install it with: pipx install host-headroom" >&2
   echo "  (or from a checkout: pipx install .)" >&2
   exit 127
 fi

@@ -42,7 +42,7 @@ class WtHeadroomTest(unittest.TestCase):
     def test_missing_host_headroom_exits_127(self):
         r = _run([], with_fake=False)
         self.assertEqual(r.returncode, 127)
-        self.assertIn("pipx install git+https://github.com/workingBen/host-headroom", r.stderr)
+        self.assertIn("pipx install host-headroom", r.stderr)
 
     def test_executable(self):
         self.assertTrue(os.access(os.path.join(ROOT, "wt-headroom"), os.X_OK))
