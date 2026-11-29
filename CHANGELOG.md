@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- New `brief_always` setting (off by default). When it's on, `host-headroom --brief` shows memory and disk at every session start (`host-headroom: Memory 5.1 GB free of 16 GB · Disk 120.4 GB free.`), not only when something is red. The green line goes to you only, never into the agent's context. When something is red, the warning is unchanged and the readings that aren't red come first.
+- Published on PyPI: `pipx install host-headroom`. Releases are published from GitHub by a release workflow with trusted publishing, so no token is stored.
+
 ## Plugin 1.0.6 (command unchanged at 1.0.5)
 
 - The Claude Code plugin ships its own copy of the command (`plugin/bin/host-headroom`), so it works right after `/plugin install` with no pipx step. The session-start hook and the skill use an installed `host-headroom` when there is one, and the bundled copy otherwise. Before, the plugin did nothing until the command was installed separately.

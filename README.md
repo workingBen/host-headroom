@@ -95,7 +95,8 @@ there is no plain "room" while a test run is stuck, several full suites run at o
 
 It adds a "check the machine" skill and a session-start hook that runs
 `host-headroom --brief`: silent unless something is red, and then one warning line
-when the session opens. The plugin ships its own copy of the command, so it works
+when the session opens. To see memory and disk at every session start, even when
+nothing is wrong, set `brief_always = true` in the config. The plugin ships its own copy of the command, so it works
 with nothing else installed; if you also install `host-headroom` with pipx, the plugin
 uses that one.
 
@@ -138,6 +139,11 @@ to check, so they are not "couldn't check", and the note says where to set roots
 `disk_floor` is the free space a new agent needs. Unset, it is 5 GB inside a
 container and otherwise 20% of the disk, at least 2 GB and at most 15 GB (15 GB
 when the disk size can't be read).
+
+`brief_always = true` makes `--brief` print one line with memory and disk
+(`host-headroom: Memory 5.1 GB free of 16 GB · Disk 120.4 GB free.`) at every session
+start, not only when something is red. The green line goes to you only, never into
+the agent's context. Off by default.
 
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
 `servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,

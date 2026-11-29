@@ -593,7 +593,7 @@ DEFAULT_THRESHOLDS = {"stuck_test_secs": 2 * 3600, "server_secs": 12 * 3600,
                       "log_bytes": 100 * MB, "worktree_stale_days": 7}
 _TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
              "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
-             "server_patterns", "agents", "thresholds", "watch"}
+             "server_patterns", "agents", "thresholds", "watch", "brief_always"}
 _WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
 # Every check id `disabled` accepts (plus "watch:<label>" for a watched folder),
 # in report order.
@@ -631,6 +631,7 @@ class Config:
     tests_default: int
     disk_floor: object  # int bytes, or None = use the environment default
     mem_floor_pct: int
+    brief_always: bool = False  # --brief prints memory + disk even when all is well
 
 
 _UNITS = {"B": 1, "KB": 1024, "MB": MB, "GB": GB, "TB": 1024 * GB}
@@ -882,6 +883,8 @@ def _build(data):
     pct = data.get("mem_floor_pct", 15)
     _expect(_is_int(pct) and 0 <= pct <= 100, "mem_floor_pct",
             "a percentage from 0 to 100")
+    always = data.get("brief_always", False)
+    _expect(isinstance(always, bool), "brief_always", "true or false")
     raw_watch = data.get("watch", [])
     _expect(isinstance(raw_watch, list), "watch", "[[watch]] tables")
     patterns = {}
@@ -900,7 +903,7 @@ def _build(data):
         tests_default=parse_size(data.get("tests_default", "3GB"), "tests_default"),
         disk_floor=(parse_size(data["disk_floor"], "disk_floor")
                     if "disk_floor" in data else None),
-        mem_floor_pct=pct)
+        mem_floor_pct=pct, brief_always=always)
 
 
 def load_config(path=None):
@@ -2129,7 +2132,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.0.5"
+VERSION = "1.1.0"
 CACHE_FRESH_SECS = 30 * 60
 
 
@@ -2408,14 +2411,31 @@ def brief_readings(probe, cfg, cache=None, now=None):
             and isinstance(written, (int, float)) and 0 <= now - written < CACHE_FRESH_SECS):
         cached = {"line": v["line"], "kind": v.get("kind"), "age_secs": int(now - written)}
     return {"version": VERSION, "checked_at": _stamp(now), "env": dataclasses.asdict(env),
-            "checks": [_check_dict(c) for c in checks if c], "cached_verdict": cached}
+            "checks": [_check_dict(c) for c in checks if c], "cached_verdict": cached,
+            "always": bool(getattr(cfg, "brief_always", False))}
+
+
+def _brief_summary(b):
+    """'Memory 1.4 GB free of 8 GB · Disk 6.7 GB free' from the brief's own
+    readings. A reading that couldn't be taken is left out, and so is a red
+    one, since the warning that follows names it."""
+    by = {c["id"]: c for c in b["checks"]}
+    parts = ["%s %s" % (label, by[cid]["value"]) for cid, label in
+             (("memory", "Memory"), ("disk", "Disk")) if cid in by
+             and by[cid]["status"] not in ("unknown", "red")]
+    return " · ".join(parts)
 
 
 def render_brief(b):
-    """SessionStart hook JSON when something is red, else None."""
+    """SessionStart hook JSON when something is red, else None. With
+    brief_always on, a green run still shows memory and disk to the user
+    (systemMessage only: nothing goes into the agent's context)."""
     red = ["%s: %s" % (c["name"], c["value"]) for c in b["checks"] if c["status"] == "red"]
     cached = b.get("cached_verdict")
+    summary = _brief_summary(b) if b.get("always") else ""
     if not red and not (cached and cached["kind"] == "no_room"):
+        if summary:
+            return json.dumps({"systemMessage": "host-headroom: %s." % summary})
         return None
     line = "; ".join(red) + "." if red else ""
     unknown = [c["name"] for c in b["checks"] if c["status"] == "unknown"]
@@ -2425,7 +2445,8 @@ def render_brief(b):
         line += " Last full check (%s ago): %s." % (_words(cached["age_secs"]),
                                                      cached["line"].rstrip("."))
     line = " ".join(line.split())
-    return json.dumps({"systemMessage": "host-headroom: " + line,
+    shown = "%s. %s" % (summary, line) if summary else line
+    return json.dumps({"systemMessage": "host-headroom: " + shown,
                        "hookSpecificOutput": {
                            "hookEventName": "SessionStart",
                            "additionalContext": "host-headroom warning: %s Run "

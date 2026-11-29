@@ -169,7 +169,7 @@ class JsonOutput(unittest.TestCase):
         for key in ("env", "memory", "agents", "checks", "verdict", "version",
                     "checked_at"):
             self.assertIn(key, r)
-        self.assertEqual(r["version"], "1.0.5")
+        self.assertEqual(r["version"], "1.1.0")
         self.assertEqual(r["env"]["label"], "Mac, 8 GB")
         self.assertIsInstance(r["memory"]["total"], int)
         a = next(a for a in r["agents"] if a["proc"]["pid"] == 100)
@@ -270,6 +270,28 @@ class Brief(unittest.TestCase):
         self.assertNotIn("Room for 2", out)
         self.assertIsNone(render_brief(
             brief_readings(MacProbe(**self.GREEN), cfg(), cache=cache, now=NOW)))
+
+    def test_brief_always_green_shows_memory_and_disk_to_the_user_only(self):
+        c = cfg(); c.brief_always = True
+        out = render_brief(brief_readings(MacProbe(**self.GREEN), c, cache={}, now=NOW))
+        msg = json.loads(out)
+        self.assertRegex(msg["systemMessage"],
+                         r"^host-headroom: Memory .* GB free of .* GB.* · Disk .* GB free\.$")
+        self.assertNotIn("hookSpecificOutput", msg)
+
+    def test_brief_always_red_keeps_the_warning_and_skips_the_red_reading(self):
+        c = cfg(); c.brief_always = True
+        msg = json.loads(render_brief(
+            brief_readings(MacProbe(**self.LOW), c, cache={}, now=NOW)))
+        self.assertEqual(msg["systemMessage"].count("Memory"), 1)
+        self.assertIn("Disk ", msg["systemMessage"])
+        self.assertTrue(msg["hookSpecificOutput"]["additionalContext"].startswith(
+            "host-headroom warning: Memory"))
+
+    def test_brief_always_off_by_default(self):
+        self.assertFalse(cfg().brief_always)
+        self.assertIsNone(render_brief(
+            brief_readings(MacProbe(**self.GREEN), cfg(), cache={}, now=NOW)))
 
     def test_brief_ps_failure_is_unknown_not_ok(self):
         probe = MacProbe(**self.LOW)
@@ -417,7 +439,7 @@ class Html(unittest.TestCase):
         self.assertRegex(header[1], r'<span class="brand"><svg class="mk"[^>]*aria-hidden="true"')
         self.assertIn('M6 7 H58', header[1])           # the Ceiling line
         self.assertIn("host-headroom</span>", header[1])
-        self.assertRegex(header[1], r'<span class="meta">1\.0\.\d+ · ')
+        self.assertRegex(header[1], r'<span class="meta">\d+\.\d+\.\d+ · ')
         self.assertNotIn("<h1>", page)
 
     def test_main_numbers_carry_their_state(self):
@@ -458,7 +480,7 @@ class Cli(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_version(self):
-        self.assertEqual(self.run_main(["--version"])[:2], (0, "host-headroom 1.0.5\n"))
+        self.assertEqual(self.run_main(["--version"])[:2], (0, "host-headroom 1.1.0\n"))
 
     def test_bad_config_exits_2(self):
         code, _, err = self.run_main(["--config", "/nonexistent-hh/config.toml"])
