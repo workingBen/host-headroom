@@ -68,13 +68,17 @@ something is unknown.
 | [Dev servers left running](https://workingben.github.io/host-headroom/checks.html#servers) | Servers on ports 3000 to 9999 up for more than 12 hours | macOS, Linux, containers |
 | [Orphaned processes](https://workingben.github.io/host-headroom/checks.html#orphans) | Test runs and servers whose agent has exited | macOS, Linux, containers |
 | [Disk space](https://workingben.github.io/host-headroom/checks.html#disk) | Free space against a floor (20% of the disk, 2 to 15 GB; 5 GB in a container); when short, the biggest space users it measured | macOS, Linux, containers |
-| [Old worktrees](https://workingben.github.io/host-headroom/checks.html#worktrees) | Merged, clean worktrees nobody has edited for seven days | macOS, Linux, containers |
+| [Old worktrees](https://workingben.github.io/host-headroom/checks.html#worktrees) | Merged, clean worktrees nobody has edited for seven days; idle worktrees holding commits never pushed or uncommitted changes (reported, never offered for removal) | macOS, Linux, containers |
 | [Big logs](https://workingben.github.io/host-headroom/checks.html#logs) | Project log files over 100 MB | macOS, Linux, containers |
 | [Test databases](https://workingben.github.io/host-headroom/checks.html#test_dbs) | Postgres test databases, and ones whose worktree is gone | macOS, Linux, containers |
 | [Chrome leftover copies](https://workingben.github.io/host-headroom/checks.html#chrome_copies) | Whole-app copies Chrome leaves behind when it is killed | macOS only |
 | [Render leftovers](https://workingben.github.io/host-headroom/checks.html#leftovers) | Remotion render folders left in the temporary folder | macOS, Linux, containers |
 | [Agent files](https://workingben.github.io/host-headroom/checks.html#agent_files) | The size of `~/.claude`, `~/.codex` and agent scratch folders | macOS, Linux, containers |
 | [Claude Code scratch](https://workingben.github.io/host-headroom/checks.html#claude_scratch) | Claude Code's `/tmp/claude-<uid>` session folders where nothing changed in 36 hours | macOS, Linux, containers |
+| [Instruction files](https://workingben.github.io/host-headroom/checks.html#context_files) | Memory indexes near Claude Code's 200-line cutoff and CLAUDE.md files over 20 KB | macOS, Linux, containers |
+| [Dev caches](https://workingben.github.io/host-headroom/checks.html#dev_caches) | Old Playwright browsers, and `node_modules` and virtualenvs inside stale worktrees and scratch folders | macOS, Linux, containers |
+| [Daytona sandboxes](https://workingben.github.io/host-headroom/checks.html#sandboxes) | Sandboxes left started (opt-in: `cloud = ["daytona"]`) | macOS, Linux, containers |
+| [Open pull requests](https://workingben.github.io/host-headroom/checks.html#open_prs) | Your open GitHub pull requests not updated for a week (opt-in: `cloud = ["github"]`) | macOS, Linux, containers |
 
 Every check, its fix and a sample: [checks](https://workingben.github.io/host-headroom/checks.html).
 
@@ -145,10 +149,19 @@ when the disk size can't be read).
 start, not only when something is red. The green line goes to you only, never into
 the agent's context. Off by default.
 
+`cloud = ["daytona", "github"]` turns on the two checks that ask a service over
+the network: `sandboxes` (`daytona sandbox list`) and `open_prs` (`gh search prs`).
+Both are off unless listed, give up after 15 seconds, say "couldn't check" when the
+CLI is missing or not logged in, and never run in `--brief`.
+
+`[thresholds]` overrides the defaults: `stuck_test_secs`, `server_secs`, `log_bytes`,
+`worktree_stale_days` (7), `memory_index_lines` (180), `instructions_bytes`
+(`"20KB"`) and `pr_stale_days` (7).
+
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
 `servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
-`leftovers`, `agent_files`, `claude_scratch`, and `watch:<label>` for a watched
-folder. An unknown id is an error, so a typo cannot silently leave a check on.
+`leftovers`, `agent_files`, `claude_scratch`, `context_files`, `dev_caches`,
+`sandboxes`, `open_prs`, and `watch:<label>` for a watched folder. An unknown id is an error, so a typo cannot silently leave a check on.
 
 ```toml
 roots = ["~/code"]

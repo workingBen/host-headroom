@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Old worktrees now also reports work that exists nowhere else: an idle worktree (no process in it, untouched for `worktree_stale_days`) with commits on no remote branch, or uncommitted changes to tracked files. The fix names the worktree and what is unsaved ("2 commits never pushed", "uncommitted changes, last touched 4 weeks ago") and prints no `rm`: push it or review it. Commits are compared by patch against the upstream, so a rebased or amended branch that was pushed is not reported; a repo with no remote at all is not reported either. A merged, clean worktree that still holds unpushed commits is no longer offered for removal. `--json` worktrees gain `unpushed` and `uncommitted`.
+- New `context_files` check: warns when a Claude Code memory index (`~/.claude/projects/*/memory/MEMORY.md`) reaches 180 lines (Claude Code cuts it off near 200), or when `~/.claude/CLAUDE.md` or a scanned repo's `CLAUDE.md` is over 20 KB. New thresholds `memory_index_lines` and `instructions_bytes`. Skipped when there is no `~/.claude`.
+- New `dev_caches` check: old Playwright browser revisions (the highest revision of each family is kept), and `node_modules` and Python virtualenvs (`pyvenv.cfg`) inside stale worktrees and stale Claude Code scratch folders, each with its exact `rm -rf`. Warns at 1 GB; its size joins the disk check's biggest space users.
+- New opt-in `sandboxes` and `open_prs` checks, on only when the config has `cloud = ["daytona", "github"]`. `sandboxes` lists running Daytona sandboxes and warns when one has been started over 12 hours, with `daytona sandbox delete <id> --yes`. `open_prs` warns on your open pull requests untouched for `pr_stale_days` (7) and lists their links. Both time out after 15 seconds, report "couldn't check" when the CLI is missing or logged out, and stay out of `--brief`.
+
 ## 1.1.0
 
 - New `brief_always` setting (off by default). When it's on, `host-headroom --brief` shows memory and disk at every session start (`host-headroom: Memory 5.1 GB free of 16 GB · Disk 120.4 GB free.`), not only when something is red. The green line goes to you only, never into the agent's context. When something is red, the warning is unchanged and the readings that aren't red come first.

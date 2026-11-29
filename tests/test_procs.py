@@ -248,6 +248,6 @@ class ProcFallbackTest(unittest.TestCase):
         procs = processes(probe)
         self.assertIn(42, [p.pid for p in procs])
         r = readings(probe, host_headroom._build({"roots": [], "disabled": [
-            "leftovers", "agent_files", "claude_scratch", "chrome_copies"]}), cache={}, now=1795000000.0)
+            "leftovers", "agent_files", "claude_scratch", "context_files", "dev_caches", "chrome_copies"]}), cache={}, now=1795000000.0)
         self.assertNotIn("couldn't list running processes", r["verdict"]["line"])
         self.assertIn("claude", json.dumps(r))

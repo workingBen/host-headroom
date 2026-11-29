@@ -291,7 +291,7 @@ class Worktrees(GitCase):
         probe = FixtureProbe("linux-host")
         probe.commands = dict(probe.commands, **{
             "ps -axo pid=,ppid=,etime=,rss=,%cpu=,command=": "1 0 05:00 1000 0.0 init\n"})
-        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch", "test_dbs",
+        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch", "context_files", "dev_caches", "test_dbs",
                                                     "chrome_copies", "servers"]})
         r = hh.readings(probe, conf, cache={}, now=1795000000.0)
         self.assertNotIn("Old worktrees", r["verdict"]["unknown"])
@@ -392,7 +392,7 @@ class DiskExplained(TempCase):
             "ps -axo pid=,ppid=,etime=,rss=,%cpu=,command=": "1 0 05:00 1000 0.0 init\n"})
         write(os.path.join(self.tmp, "cache", "f"), 3000)
         conf = hh._build({"roots": [], "disk_floor": "1000TB",
-                          "disabled": ["leftovers", "agent_files", "claude_scratch",
+                          "disabled": ["leftovers", "agent_files", "claude_scratch", "context_files", "dev_caches",
                                        "test_dbs", "chrome_copies", "servers"],
                           "watch": [{"label": "Cache", "paths": [os.path.join(self.tmp, "cache")],
                                      "warn": "1GB", "red": "2GB"}]})
@@ -745,7 +745,7 @@ class Others(TempCase):
                 if cmd[0] == "psql":
                     return pg_reply(cmd, "app_test_wt_gone|5000\n")
                 return super().run(cmd, timeout)
-        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch",
+        conf = hh._build({"roots": [], "disabled": ["leftovers", "agent_files", "claude_scratch", "context_files", "dev_caches",
                                                     "chrome_copies"]})
         r = hh.readings(Pg("linux-host"), conf, cache={}, now=1795000000.0)
         c = [c for c in r["checks"] if c["id"] == "test_dbs"][0]

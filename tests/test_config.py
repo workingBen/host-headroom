@@ -98,7 +98,9 @@ class TestConfig(unittest.TestCase):
         self.assertIsNone(cfg.disk_floor)
         self.assertEqual(cfg.thresholds, {
             "stuck_test_secs": 7200, "server_secs": 43200,
-            "log_bytes": 100 * MB, "worktree_stale_days": 7})
+            "log_bytes": 100 * MB, "worktree_stale_days": 7,
+            "memory_index_lines": 180, "instructions_bytes": 20 * 1024,
+            "pr_stale_days": 7})
         self.assertEqual(cfg.test_patterns, DEFAULT_TEST_PATTERNS)
         self.assertEqual(cfg.server_patterns, DEFAULT_SERVER_PATTERNS)
         self.assertEqual(cfg.agent_patterns, DEFAULT_AGENT_PATTERNS)
