@@ -126,7 +126,8 @@ $check_groups
 <p class="note">Or <code>pip install host-headroom</code>. It is on <a href="https://pypi.org/project/host-headroom/">PyPI</a>.</p></div>
 <div><h3>As a single file</h3>
 <pre><code>mkdir -p ~/.local/bin
-cp host_headroom.py ~/.local/bin/host-headroom
+curl -fsSLo ~/.local/bin/host-headroom \
+https://raw.githubusercontent.com/workingBen/host-headroom/main/host_headroom.py
 chmod +x ~/.local/bin/host-headroom</code></pre>
 <p class="note">Make sure <code>~/.local/bin</code> is on your PATH.</p></div>
 <div><h3>Claude Code plugin</h3>
@@ -134,9 +135,24 @@ chmod +x ~/.local/bin/host-headroom</code></pre>
 /plugin install host-headroom@host-headroom</code></pre>
 <p class="note">Adds a &ldquo;check the machine&rdquo; skill and a session-start warning that stays silent unless something is red.</p></div>
 <div><h3>Worktrunk add-on</h3>
+<p class="note">For <a href="https://github.com/max-sixty/worktrunk">Worktrunk</a> users. Install host-headroom first, then add the <code>wt-headroom</code> script:</p>
+<pre><code>curl -fsSLo ~/.local/bin/wt-headroom \
+  https://raw.githubusercontent.com/workingBen/host-headroom/main/wt-headroom
+chmod +x ~/.local/bin/wt-headroom</code></pre>
+<p class="note">Worktrunk finds it on your PATH:</p>
 <pre><code>wt headroom
 wt headroom install-hook</code></pre>
-<p class="note">Copy <code>wt-headroom</code> onto your PATH and Worktrunk finds it. <code>install-hook</code> prints a pre-remove hook that refuses to remove a busy worktree.</p></div>
+<p class="note"><code>install-hook</code> prints a pre-remove hook that refuses to remove a busy worktree.</p></div>
+</div>
+<div class="pagerow">
+<div><h3>See it as a page</h3>
+<p class="note">The same answer as a dashboard: the verdict, the meters, what is running, and each problem with a Copy button for its fix.</p>
+<ul class="note">
+<li><b>In a terminal:</b> <code>host-headroom --html report.html</code>, then open the file.</li>
+<li><b>In Claude Code:</b> ask &ldquo;check the machine and show me the page.&rdquo;</li>
+<li><b>Not in the session-start warning:</b> that stays one line of text.</li>
+</ul></div>
+<figure class="shot pageshot"><img src="assets/shots/dashboard.png" width="860" height="750" loading="lazy" alt="The host-headroom dashboard: ROOM IF YOU FREE 1.2 GB, memory, swap and disk meters, what is running, and the first problem with its fix."></figure>
 </div>
 </div></section>
 

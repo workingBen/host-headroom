@@ -26,9 +26,25 @@
 
 ## Quick start
 
+Two ways in. Both give the same answer, as text or as a dashboard page.
+
+### In Claude Code: the plugin
+
+```
+/plugin marketplace add workingBen/host-headroom
+/plugin install host-headroom@host-headroom
+```
+
+Ask Claude to "check the machine." Ask for "the page" and it makes the dashboard. The
+plugin also warns at session start, only when something is red. It brings its own copy
+of the command, so you need nothing else.
+
+### In any terminal: Python
+
 ```
 pipx install host-headroom
-host-headroom
+host-headroom                       # the answer, as text
+host-headroom --html report.html    # the same answer, as a page
 ```
 
 No pipx? It is one file with no dependencies (Python 3.9 or newer):
