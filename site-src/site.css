@@ -149,6 +149,13 @@ td { color: var(--mut); }
 .install > div { padding: 22px 0; border-top: 1px solid var(--line); min-width: 0; }
 pre { margin: 10px 0 12px; padding: 14px 18px; background: var(--codebg); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; font-size: 15px; line-height: 1.55; white-space: pre; }
 .note { color: var(--mut); font-size: 17px; }
+.pagerow { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 56px; align-items: start; margin-top: 8px; padding-top: 22px; border-top: 1px solid var(--line); }
+.pagerow > * { min-width: 0; }
+.pagerow ul { margin: 6px 0 0; padding-left: 20px; }
+.pagerow li { margin-bottom: 8px; }
+.pagerow li b { color: var(--ink); }
+.pageshot { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); background: #121614; }
+.pageshot img { display: block; width: 100%; height: auto; }
 
 /* promise */
 .promise { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; }
@@ -205,6 +212,7 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
   .promise > div { margin-bottom: 28px; }
 }
 @media (max-width: 760px) {
+  .pagerow { grid-template-columns: 1fr; gap: 16px; }
   .wrap { padding: 0 16px; }
   nav .wrap { height: 64px; }
   .links a { padding: 0 8px; }
