@@ -2546,7 +2546,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CACHE_FRESH_SECS = 30 * 60
 
 

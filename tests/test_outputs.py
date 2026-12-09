@@ -169,7 +169,7 @@ class JsonOutput(unittest.TestCase):
         for key in ("env", "memory", "agents", "checks", "verdict", "version",
                     "checked_at"):
             self.assertIn(key, r)
-        self.assertEqual(r["version"], "1.2.0")
+        self.assertEqual(r["version"], "1.3.0")
         self.assertEqual(r["env"]["label"], "Mac, 8 GB")
         self.assertIsInstance(r["memory"]["total"], int)
         a = next(a for a in r["agents"] if a["proc"]["pid"] == 100)
@@ -480,7 +480,7 @@ class Cli(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_version(self):
-        self.assertEqual(self.run_main(["--version"])[:2], (0, "host-headroom 1.2.0\n"))
+        self.assertEqual(self.run_main(["--version"])[:2], (0, "host-headroom 1.3.0\n"))
 
     def test_bad_config_exits_2(self):
         code, _, err = self.run_main(["--config", "/nonexistent-hh/config.toml"])

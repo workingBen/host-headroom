@@ -296,7 +296,7 @@ class Orphans(unittest.TestCase):
 REMOTION = ("/w/video/node_modules/.remotion/chrome-headless-shell/mac-x64/"
             "chrome-headless-shell-mac-x64/chrome-headless-shell about:blank "
             "--headless=old --user-data-dir=/var/folders/T/puppeteer_dev_chrome_profile-kPt8bC")
-PLAYWRIGHT = ("/home/dev/.cache/ms-playwright/chromium-1100/chrome-mac/Chromium.app/"
+PLAYWRIGHT = ("/home/alex/.cache/ms-playwright/chromium-1100/chrome-mac/Chromium.app/"
               "Contents/MacOS/Chromium --headless --remote-debugging-pipe")
 DAY = 86400
 
