@@ -83,6 +83,7 @@ something is unknown.
 | [Test suites at once](https://workingben.github.io/host-headroom/checks.html#suites_at_once) | More than one full suite at a time on 16 GB or less | macOS, Linux, containers |
 | [Dev servers left running](https://workingben.github.io/host-headroom/checks.html#servers) | Servers on ports 3000 to 9999 up for more than 12 hours | macOS, Linux, containers |
 | [Orphaned processes](https://workingben.github.io/host-headroom/checks.html#orphans) | Test runs and servers whose agent has exited | macOS, Linux, containers |
+| [Stray render browsers](https://workingben.github.io/host-headroom/checks.html#stray_browsers) | Headless Chrome left behind by a killed Remotion, Puppeteer or Playwright render (parent gone, over an hour old) | macOS, Linux, containers |
 | [Disk space](https://workingben.github.io/host-headroom/checks.html#disk) | Free space against a floor (20% of the disk, 2 to 15 GB; 5 GB in a container); when short, the biggest space users it measured | macOS, Linux, containers |
 | [Old worktrees](https://workingben.github.io/host-headroom/checks.html#worktrees) | Merged, clean worktrees nobody has edited for seven days; idle worktrees holding commits never pushed or uncommitted changes (reported, never offered for removal) | macOS, Linux, containers |
 | [Big logs](https://workingben.github.io/host-headroom/checks.html#logs) | Project log files over 100 MB | macOS, Linux, containers |
@@ -170,12 +171,12 @@ the network: `sandboxes` (`daytona sandbox list`) and `open_prs` (`gh search prs
 Both are off unless listed, give up after 15 seconds, say "couldn't check" when the
 CLI is missing or not logged in, and never run in `--brief`.
 
-`[thresholds]` overrides the defaults: `stuck_test_secs`, `server_secs`, `log_bytes`,
+`[thresholds]` overrides the defaults: `stuck_test_secs`, `server_secs`, `stray_browser_secs` (3600), `log_bytes`,
 `worktree_stale_days` (7), `memory_index_lines` (180), `instructions_bytes`
 (`"20KB"`) and `pr_stale_days` (7).
 
 `disabled` turns checks off by id: `memory`, `stuck_tests`, `suites_at_once`,
-`servers`, `orphans`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
+`servers`, `orphans`, `stray_browsers`, `disk`, `worktrees`, `logs`, `test_dbs`, `chrome_copies`,
 `leftovers`, `agent_files`, `claude_scratch`, `context_files`, `dev_caches`,
 `sandboxes`, `open_prs`, and `watch:<label>` for a watched folder. An unknown id is an error, so a typo cannot silently leave a check on.
 
