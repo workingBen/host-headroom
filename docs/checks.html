@@ -42,6 +42,7 @@
 <li><a href="#suites_at_once">Test suites at once</a></li>
 <li><a href="#servers">Dev servers left running</a></li>
 <li><a href="#orphans">Orphaned processes</a></li>
+<li><a href="#stray_browsers">Stray render browsers</a></li>
 <li><a href="#disk">Disk space</a></li>
 <li><a href="#worktrees">Old worktrees</a></li>
 <li><a href="#logs">Big logs</a></li>
@@ -123,6 +124,20 @@
       work was left running after its agent exited
       Stop test run `bin/rails test` (pid 7714), its agent is gone, holding 1.2 GB
       $ kill 7714</code></pre></div>
+</div></section>
+
+<section class="check" id="stray_browsers"><div class="wrap narrow">
+<h2>Stray render browsers <code>stray_browsers</code></h2>
+<p class="where">macOS, Linux, containers</p>
+<dl class="defs">
+<div><dt>What it looks at</dt><dd>Headless Chrome browsers (Remotion, Puppeteer, Playwright) whose parent process died, so they run on with nothing in charge, for more than an hour. A browser whose render is still running is not counted.</dd></div>
+<div><dt>Why it matters</dt><dd>A killed render leaves its browser behind. It holds its memory for days and never exits on its own.</dd></div>
+<div><dt>The fix</dt><dd>Stop the leftover browsers (kill, with their process ids). Their child processes exit with them.</dd></div>
+</dl>
+<div class="sample"><p class="label">Sample output</p><pre><code>  ! Stray render browsers    3 left behind
+      headless browsers outlived the render that started them
+      Stop 3 stray Remotion browsers (oldest 4 days), holding 0.9 GB
+      $ kill 53363 54453 94622</code></pre></div>
 </div></section>
 
 <section class="check" id="disk"><div class="wrap narrow">
@@ -298,7 +313,7 @@
 
 </main>
 <footer><div class="wrap">
-<span>host-headroom 1.2.0</span>
+<span>host-headroom 1.3.0</span>
 <a href="https://youtu.be/hDuvSGx0rGE">Watch the walkthrough</a>
 <a href="https://github.com/workingBen/host-headroom">Source on GitHub</a>
 <a href="https://github.com/workingBen/host-headroom/blob/main/CHANGELOG.md">Changelog</a>

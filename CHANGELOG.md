@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- New `stray_browsers` check (Stray render browsers): finds headless Chrome browsers (`chrome-headless-shell`, or Chrome/Chromium with `--headless`) whose parent died (ppid 1) and that have run over an hour, the leftovers of a killed Remotion, Puppeteer or Playwright render. Reports the count, the memory of each browser with its child processes, the oldest age and the tool, and prints one `kill <pid> ...` line for you to run. A browser with a live parent (an active render) and your normal Chrome are never flagged. New threshold `stray_browser_secs` (3600).
+
 ## 1.2.0
 
 - Old worktrees now also reports work that exists nowhere else: an idle worktree (no process in it, untouched for `worktree_stale_days`) with commits on no remote branch, or uncommitted changes to tracked files. The fix names the worktree and what is unsaved ("2 commits never pushed", "uncommitted changes, last touched 4 weeks ago") and prints no `rm`: push it or review it. Commits are compared by patch against the upstream, so a rebased or amended branch that was pushed is not reported; a repo with no remote at all is not reported either. A merged, clean worktree that still holds unpushed commits is no longer offered for removal. `--json` worktrees gain `unpushed` and `uncommitted`.

@@ -97,7 +97,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.mem_floor_pct, 15)
         self.assertIsNone(cfg.disk_floor)
         self.assertEqual(cfg.thresholds, {
-            "stuck_test_secs": 7200, "server_secs": 43200,
+            "stuck_test_secs": 7200, "server_secs": 43200, "stray_browser_secs": 3600,
             "log_bytes": 100 * MB, "worktree_stale_days": 7,
             "memory_index_lines": 180, "instructions_bytes": 20 * 1024,
             "pr_stale_days": 7})

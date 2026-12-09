@@ -583,7 +583,8 @@ def find_agents(procs, agent_patterns, test_patterns,
 #   test_patterns = ["pytest"]    # server_patterns likewise; both replace defaults
 #   [agents]                      # name = regex, added to the built-in agents
 #   mytool = '(^|/)mytool( |$)'
-#   [thresholds]                  # stuck_test_secs server_secs log_bytes worktree_stale_days
+#   [thresholds]                  # stuck_test_secs server_secs stray_browser_secs log_bytes
+#                                 # worktree_stale_days
 #   [[watch]]                     # label, paths (globs), warn, red; fix, cmd optional
 #   label = "Cache"  paths = ["~/.cache/x/*"]  warn = "600MB"  red = "2GB"
 # tomllib is used on Python 3.11+, else the small parser below (comments, bare
@@ -592,7 +593,7 @@ DEFAULT_ROOTS = ["~/code", "~/src", "~/projects", "~/Developer"]
 DEFAULT_THRESHOLDS = {"stuck_test_secs": 2 * 3600, "server_secs": 12 * 3600,
                       "log_bytes": 100 * MB, "worktree_stale_days": 7,
                       "memory_index_lines": 180, "instructions_bytes": 20 * 1024,
-                      "pr_stale_days": 7}
+                      "pr_stale_days": 7, "stray_browser_secs": 3600}
 _SIZE_THRESHOLDS = ("log_bytes", "instructions_bytes")
 _TOP_KEYS = {"roots", "port_range", "disabled", "idle_default",
              "tests_default", "disk_floor", "mem_floor_pct", "test_patterns",
@@ -602,8 +603,8 @@ _WATCH_KEYS = {"label", "paths", "warn", "red", "fix", "cmd"}
 # Every check id `disabled` accepts (plus "watch:<label>" for a watched folder),
 # in report order.
 CHECK_IDS: tuple[str, ...] = (
-    "memory", "stuck_tests", "suites_at_once", "servers", "orphans", "disk",
-    "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "claude_scratch",
+    "memory", "stuck_tests", "suites_at_once", "servers", "orphans",
+    "stray_browsers", "disk", "worktrees", "logs", "test_dbs", "chrome_copies", "leftovers", "claude_scratch",
     "agent_files", "context_files", "dev_caches", "sandboxes", "open_prs")
 
 
@@ -1257,6 +1258,69 @@ def check_orphans(procs, agents, cfg):
                  "\n".join(lines), "; ".join("kill %d" % p.pid for p, _, _ in roots),
                  sum(m for _, m, _ in roots), "memory",
                  {p.pid: m for p, m, _ in roots})
+
+
+_BROWSER_EXE = re.compile(
+    r"(?:^|/)(chrome-headless-shell|headless_shell|headless shell"
+    r"|google chrome[^/]*|chromium[^/]*|chrome)$")
+_BROWSER_ALWAYS_HEADLESS = ("chrome-headless-shell", "headless_shell", "headless shell")
+
+
+def _headless_browser(p):
+    """True for the top process of a headless Chrome/Chromium (not its --type= children)."""
+    low = p.cmd.lower()
+    if " --type=" in low:
+        return False
+    m = _BROWSER_EXE.search(low.split(" --")[0].split(" about:")[0].strip())
+    if not m:
+        return False
+    return m.group(1) in _BROWSER_ALWAYS_HEADLESS or " --headless" in low
+
+
+def _browser_tool(p):
+    """Which tool launched a headless browser, from its path and profile folder."""
+    low = p.cmd.lower()
+    for name, label in (("remotion", "Remotion"), ("playwright", "Playwright"),
+                        ("puppeteer", "Puppeteer")):
+        if name in low:
+            return label
+    return "headless"
+
+
+def check_stray_browsers(procs, cfg):
+    """Headless browsers left behind by a render or script that died (ppid 1)."""
+    limit = cfg.thresholds["stray_browser_secs"]
+    kids = {}
+    for p in procs:
+        kids.setdefault(p.ppid, []).append(p)
+    strays = []                    # (top, tool, memory)
+    for p in procs:
+        if p.ppid != 1 or p.secs <= limit or not _headless_browser(p):
+            continue
+        seen, todo, total = set(), [p], 0
+        while todo:
+            c = todo.pop()
+            if c.pid not in seen:
+                seen.add(c.pid)
+                total += c.rss
+                todo.extend(kids.get(c.pid, []))
+        strays.append((p, _browser_tool(p), total))
+    if not strays:
+        return Check("stray_browsers", "Stray render browsers", "now", "ok", "none",
+                     "no headless browser has been orphaned over %s" % _age(limit))
+    strays.sort(key=lambda s: s[0].pid)
+    lines = []
+    for tool in sorted({t for _, t, _ in strays}):
+        group = [s for s in strays if s[1] == tool]
+        lines.append("Stop %d stray %s browser%s (oldest %s), holding %s GB" % (
+            len(group), tool, "" if len(group) == 1 else "s",
+            _words(max(p.secs for p, _, _ in group)), _gb1(sum(m for _, _, m in group))))
+    total = sum(m for _, _, m in strays)
+    return Check("stray_browsers", "Stray render browsers", "now", "warn",
+                 "%d left behind" % len(strays),
+                 "headless browsers outlived the render that started them",
+                 "\n".join(lines), "kill " + " ".join(str(p.pid) for p, _, _ in strays),
+                 total, "memory", {p.pid: m for p, _, m in strays})
 
 
 # ---------------------------------------------------------- disk checks
@@ -2482,7 +2546,7 @@ def compute_verdict(env, mem, disk_free, agents, worktrees, checks, cfg, cache):
 
 
 # --------------------------------------------------------------- outputs
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CACHE_FRESH_SECS = 30 * 60
 
 
@@ -2566,6 +2630,7 @@ _PS_CHECKS = {"stuck_tests": ("Stuck test runs", "now"),
               "suites_at_once": ("Test suites at once", "now"),
               "servers": ("Dev servers left running", "now"),
               "orphans": ("Orphaned processes", "now"),
+              "stray_browsers": ("Stray render browsers", "now"),
               "worktrees": ("Old worktrees", "disk")}
 
 
@@ -2593,6 +2658,7 @@ def readings(probe, cfg, cache=None, now=None):
         ("suites_at_once", lambda: check_suites_at_once(procs, env, cfg)),
         ("servers", lambda: check_servers(probe, procs, cfg)),
         ("orphans", lambda: check_orphans(procs, agents, cfg)),
+        ("stray_browsers", lambda: check_stray_browsers(procs, cfg)),
         ("disk", lambda: check_disk(probe, env, cfg)),
         ("worktrees", lambda: check_worktrees(probe, cfg, procs, wts, now)),
         ("logs", lambda: check_logs(cfg)),
@@ -2665,6 +2731,7 @@ _FIX_PHRASE = {"chrome_copies": "delete the leftover Chrome copies",
                "suites_at_once": "run one test suite at a time",
                "servers": "stop the old dev servers",
                "orphans": "stop the orphaned processes",
+               "stray_browsers": "stop the stray render browsers",
                "worktrees": "remove the stale worktrees", "logs": "empty the big logs",
                "leftovers": "delete the render leftovers",
                "claude_scratch": "delete the stale Claude Code scratch folders",

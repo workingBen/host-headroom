@@ -60,6 +60,17 @@ CHECKS = {
         "fix_kind": "Stop the leftover process (kill).",
         "platforms": ALL,
     },
+    "stray_browsers": {
+        "title": "Stray render browsers",
+        "what": "Headless Chrome browsers (Remotion, Puppeteer, Playwright) whose "
+                "parent process died, so they run on with nothing in charge, for more "
+                "than an hour. A browser whose render is still running is not counted.",
+        "why_it_matters": "A killed render leaves its browser behind. It holds its "
+                          "memory for days and never exits on its own.",
+        "fix_kind": "Stop the leftover browsers (kill, with their process ids). Their "
+                    "child processes exit with them.",
+        "platforms": ALL,
+    },
     "disk": {
         "title": "Disk space",
         "what": "Free space on the main volume against a floor: 20% of the disk, at "
@@ -231,6 +242,10 @@ EXAMPLES = {
                      "Chrome with --disable-features=MacAppCodeSignClone.\n"
                      "    $ rm -rf \"/private/var/folders/xy/abc123/X/"
                      "com.google.Chrome.code_sign_clone\"",
+    "stray_browsers": "! Stray render browsers    3 left behind\n"
+                      "    headless browsers outlived the render that started them\n"
+                      "    Stop 3 stray Remotion browsers (oldest 4 days), holding 0.9 GB\n"
+                      "    $ kill 53363 54453 94622",
     "leftovers": "! Render leftovers         0.9 GB\n"
                  "    2 Remotion render folders: remotion-webpack-bundle-a1b2 (0.6 GB), "
                  "remotion-webpack-bundle-c3d4 (0.3 GB)\n"

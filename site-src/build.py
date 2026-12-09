@@ -33,7 +33,7 @@ RESULTS = os.path.join(DOCS, "data", "wild-results.json")
 
 ENV_NAMES = {"macos": "macOS", "linux": "Linux host", "container": "Container"}
 ENV_ORDER = ("macos", "linux", "container")
-NOW_GROUP = ("memory", "stuck_tests", "suites_at_once", "servers", "orphans")
+NOW_GROUP = ("memory", "stuck_tests", "suites_at_once", "servers", "orphans", "stray_browsers")
 
 PLANTS = {  # plant id -> (what was planted, the check that should name it)
     "big_log": ("Big log file", "logs"),

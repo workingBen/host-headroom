@@ -4,7 +4,8 @@ import unittest
 
 from host_headroom import (GB, Agent, Check, Env, Memory, Probe, Proc,
                            check_memory, check_orphans, check_servers,
-                           check_stuck_tests, check_suites_at_once,
+                           check_stray_browsers, check_stuck_tests,
+                           check_suites_at_once,
                            find_agents, read_listeners_from_proc)
 
 
@@ -290,6 +291,67 @@ class Orphans(unittest.TestCase):
     def test_unknown_parent_is_not_orphaned(self):
         procs = [proc(10, 999, "pytest")]
         self.assertEqual(check_orphans(procs, [], cfg()).status, "ok")
+
+
+REMOTION = ("/w/video/node_modules/.remotion/chrome-headless-shell/mac-x64/"
+            "chrome-headless-shell-mac-x64/chrome-headless-shell about:blank "
+            "--headless=old --user-data-dir=/var/folders/T/puppeteer_dev_chrome_profile-kPt8bC")
+PLAYWRIGHT = ("/home/alex/.cache/ms-playwright/chromium-1100/chrome-mac/Chromium.app/"
+              "Contents/MacOS/Chromium --headless --remote-debugging-pipe")
+DAY = 86400
+
+
+class StrayBrowsers(unittest.TestCase):
+    def test_orphaned_remotion_browser_with_children(self):
+        procs = [proc(10, 1, REMOTION, secs=4 * DAY, rss=GB),
+                 proc(11, 10, REMOTION.split(" about")[0] + " --type=gpu-process", rss=GB),
+                 proc(12, 10, REMOTION.split(" about")[0] + " --type=utility", rss=GB)]
+        c = check_stray_browsers(procs, cfg())
+        self.assertEqual((c.id, c.status, c.value), ("stray_browsers", "warn", "1 left behind"))
+        self.assertEqual(c.cmd, "kill 10")
+        self.assertEqual(c.frees, 3 * GB)
+        self.assertEqual(c.frees_pids, {10: 3 * GB})
+        self.assertIn("1 stray Remotion browser (oldest 4 days), holding 3.0 GB", c.fix)
+
+    def test_several_browsers_one_kill_line_grouped_by_tool(self):
+        procs = [proc(30, 1, PLAYWRIGHT, secs=2 * 3600), proc(10, 1, REMOTION, secs=DAY),
+                 proc(20, 1, REMOTION, secs=2 * DAY)]
+        c = check_stray_browsers(procs, cfg())
+        self.assertEqual(c.value, "3 left behind")
+        self.assertEqual(c.cmd, "kill 10 20 30")
+        self.assertIn("Stop 1 stray Playwright browser (oldest 2 h)", c.fix)
+        self.assertIn("Stop 2 stray Remotion browsers (oldest 2 days)", c.fix)
+
+    def test_live_parent_is_an_active_render(self):
+        procs = [proc(5, 2, "node render.mjs"), proc(10, 5, REMOTION, secs=4 * DAY)]
+        self.assertEqual(check_stray_browsers(procs, cfg()).status, "ok")
+
+    def test_young_orphan_is_left_alone_and_threshold_is_configurable(self):
+        procs = [proc(10, 1, REMOTION, secs=1800)]
+        self.assertEqual(check_stray_browsers(procs, cfg()).status, "ok")
+        import host_headroom
+        short = host_headroom._build({"roots": [], "thresholds": {"stray_browser_secs": 600}})
+        self.assertEqual(check_stray_browsers(procs, short).status, "warn")
+
+    def test_normal_chrome_is_never_flagged(self):
+        procs = [proc(10, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                      secs=9 * DAY),
+                 proc(11, 10, "/Applications/Google Chrome.app/Contents/Frameworks/x/"
+                      "Google Chrome Helper (Renderer) --type=renderer", secs=9 * DAY)]
+        self.assertEqual(check_stray_browsers(procs, cfg()).status, "ok")
+
+    def test_orphaned_child_alone_is_not_a_top_browser(self):
+        procs = [proc(11, 1, REMOTION.split(" about")[0] + " --type=gpu-process",
+                      secs=4 * DAY)]
+        self.assertEqual(check_stray_browsers(procs, cfg()).status, "ok")
+
+    def test_headless_chrome_binary_needs_the_flag(self):
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        procs = [proc(10, 1, chrome + " --headless=new --remote-debugging-port=9222",
+                      secs=DAY)]
+        c = check_stray_browsers(procs, cfg())
+        self.assertEqual((c.status, c.cmd), ("warn", "kill 10"))
+        self.assertIn("stray headless browser", c.fix)
 
 
 if __name__ == "__main__":
